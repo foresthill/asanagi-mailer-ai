@@ -116,12 +116,33 @@ export function replyPerspective(opts: {
   counterpartyName?: string;
   mode?: "reply" | "followup";
   signature?: string;
+  /** 同報者（Cc 等）の表示名（マスク済み）。宛名ではなく「参考」の相手。 */
+  others?: string[];
 }): string {
   const name = opts.selfName?.trim();
   const other = opts.counterpartyName?.trim();
   const sig = opts.signature?.trim();
+  const others = (opts.others ?? []).map((s) => s.trim()).filter(Boolean);
   const me = name ? `「${name}」本人` : "このメールアカウントの持ち主本人";
-  const lines = ["", "## あなた（送信者）について"];
+
+  // 登場人物ロスター: まず役割を表で固定する。複数宛先（To 複数＋Cc）のスレッドで、
+  // 弱いモデル（例: ollama qwen2.5:14b）が「誰が誰か／自分は誰か」を取り違えるのを防ぐ。
+  // 名前はすべて呼び出し側でマスク済みの値（local-first を維持）。
+  const lines = ["", "## 登場人物（役割を混同しないこと）"];
+  lines.push(`- あなた（この返信の送信者・署名する人）= ${name ?? "このアカウント本人"}`);
+  if (opts.mode === "followup") {
+    lines.push(`- 連絡先（本文の宛名にする相手）= ${other ?? "元メールの宛先"}`);
+  } else {
+    lines.push(`- 返信の宛先（本文の宛名にする主たる相手）= ${other ?? "元メールの差出人"}`);
+  }
+  if (others.length) {
+    lines.push(`- 同報（Cc 等・参考。本文の宛名にはしない）= ${others.join("、")}`);
+  }
+  lines.push(
+    "本文は上の「宛名にする相手」に向けて書き、あなたの立場・署名は「あなた」。同報者や相手になりすまさない。",
+  );
+
+  lines.push("", "## あなた（送信者）について");
 
   if (opts.mode === "followup") {
     lines.push(
