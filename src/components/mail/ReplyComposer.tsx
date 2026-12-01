@@ -180,6 +180,10 @@ export function ReplyComposer({
   // この控えを autosave が「新規作成」したか。破棄時に消すのはこの場合だけ
   // （既存の下書きを開いた場合や送信失敗の退避控えは破棄で消さない）。
   const autosaveOwnedRef = useRef(false);
+  // 新規メールの「要件→AIで下書き」MVP。要件メモの入力と、パネルを閉じて手書きに
+  // 切り替えたかのフラグ。生成すると本文が流れ込み、件名もAIが作る（返信と違い Re: 無し）。
+  const [briefInput, setBriefInput] = useState("");
+  const [briefDismissed, setBriefDismissed] = useState(false);
   const [showSchedule, setShowSchedule] = useState(false);
   const [confirm, setConfirm] = useState<{
     from: string;
@@ -514,6 +518,104 @@ export function ReplyComposer({
     abortRef.current = ctrl;
     void runAiDraft(ctrl);
   };
+
+  /**
+   * 新規メール: 要件メモ（briefInput）から件名＋本文をAIで生成して本文へ流し込む。
+   * 返信の runAiDraft と同じ逐次（NDJSON）＋TTFTタイムアウト方針。新規なので件名も採用。
+   * 失敗/タイムアウトしても本文は空のままなので、生成パネルが再表示されて再試行できる。
+   */
+  async function composeFromBrief() {
+    const brief = briefInput.trim();
+    if (!brief || generating) return;
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    setGenerating(true);
+    setStreamingDraft(false);
+    setAiFailed(false);
+    setNote(null);
+    let got = false;
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      if (!got) {
+        timedOut = true;
+        ctrl.abort();
+      }
+    }, AI_DRAFT_TTFT_TIMEOUT_MS);
+    try {
+      const res = await fetch("/api/ai/compose", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          brief,
+          account,
+          toNames: parseAddressList(recipients.to)
+            .map((a) => a.name)
+            .filter((n): n is string => !!n),
+        }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (mountedRef.current && data.error) {
+          setNote(t("composer.toast.genFailed"));
+          setAiFailed(true);
+        }
+        return;
+      }
+      const reader = res.body?.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let failed = false;
+      const handleLine = (line: string) => {
+        const s = line.trim();
+        if (!s) return;
+        let o: { subject?: string; body?: string; done?: boolean; ai?: boolean; error?: string };
+        try {
+          o = JSON.parse(s);
+        } catch {
+          return;
+        }
+        if (o.error) {
+          failed = true;
+          return;
+        }
+        if (!got) {
+          clearTimeout(timer); // 初回トークン到着＝接続OK
+          setStreamingDraft(true);
+        }
+        got = true;
+        if (o.subject) setSubject(o.subject); // 新規は件名も採用（Re: 無し）
+        setInitialDraft(o.body ?? "");
+      };
+      if (reader) {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!mountedRef.current) return;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split("\n");
+          buf = lines.pop() ?? "";
+          for (const ln of lines) handleLine(ln);
+        }
+        if (buf) handleLine(buf);
+      }
+      if (mountedRef.current && (failed || !got)) {
+        setNote(t("composer.toast.genFailed"));
+        setAiFailed(true);
+      }
+    } catch (e) {
+      if (mountedRef.current) {
+        if ((e as Error).name === "AbortError" && timedOut) setNote(t("composer.toast.genTimeout"));
+        else if ((e as Error).name !== "AbortError") setNote(t("composer.toast.genFailed"));
+      }
+    } finally {
+      clearTimeout(timer);
+      if (mountedRef.current) {
+        setGenerating(false);
+        setStreamingDraft(false);
+      }
+    }
+  }
 
   // Forwarding carries the original's attachments. The quote block only
   // reproduces text, so without this the attachments silently vanish on a
@@ -1055,6 +1157,15 @@ export function ReplyComposer({
 
   const effectiveBody = richMode ? richText : body;
 
+  // 新規メールの「要件→AIで下書き」パネルの表示条件: 新規・AI設定あり・本文が空・
+  // まだスキップしていない・生成中でない。本文が埋まれば（生成/手書き）自動で消える。
+  const showComposePanel =
+    init.kind === "new" &&
+    aiConfigured &&
+    !briefDismissed &&
+    !effectiveBody.trim() &&
+    !generating;
+
   // 下書きの自動バックアップ: 内容が「初期状態から編集された」ときだけ、一定アイドルで
   // 静かに保存する。初期状態のまま（開いただけ／AI下書きに未着手）では保存せず、下書き
   // 一覧が無駄に増えないようにする。本文入力は debounce 済みの body/richText で追従する。
@@ -1278,12 +1389,47 @@ export function ReplyComposer({
                 onSelectionChange={setSelectionText}
               />
             )}
+            {/* 新規メール: 要件メモ→AIで件名＋本文を作成。本文が空の間だけ表示。 */}
+            {showComposePanel && (
+              <div className="absolute inset-0 z-10 flex flex-col gap-2 bg-bg p-3">
+                <div className="flex items-center gap-1.5 text-sm font-medium text-accent">
+                  <Sparkles className="size-4" />
+                  {t("composer.compose.title")}
+                </div>
+                <p className="text-xs text-fg-subtle">{t("composer.compose.hint")}</p>
+                <textarea
+                  value={briefInput}
+                  onChange={(e) => setBriefInput(e.target.value)}
+                  placeholder={t("composer.compose.placeholder")}
+                  rows={6}
+                  className="flex-1 resize-none rounded-lg border border-border bg-surface px-3 py-2 text-sm outline-none focus:border-accent"
+                />
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={composeFromBrief}
+                    disabled={!briefInput.trim()}
+                    className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-fg transition-opacity hover:opacity-90 disabled:opacity-50"
+                  >
+                    <Sparkles className="size-4" />
+                    {t("composer.compose.generate")}
+                  </button>
+                  <button
+                    onClick={() => setBriefDismissed(true)}
+                    className="rounded-lg border border-border px-3 py-1.5 text-sm text-fg-muted transition-colors hover:bg-surface-2"
+                  >
+                    {t("composer.compose.skip")}
+                  </button>
+                </div>
+              </div>
+            )}
             {/* 生成開始〜初回トークンまでは全面オーバーレイ。逐次が流れ始めたら
                 外して、エディタに溜まっていく下書きを見せる。 */}
             {generating && !streamingDraft && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-bg text-fg-subtle">
                 <Loader2 className="size-5 animate-spin text-accent" />
-                <p className="text-sm">{t("composer.aiDrafting")}</p>
+                <p className="text-sm">
+                  {init.kind === "new" ? t("composer.composing") : t("composer.aiDrafting")}
+                </p>
                 <button
                   onClick={cancelAi}
                   className="mt-1 rounded-lg border border-border px-3 py-1.5 text-xs text-fg-muted transition-colors hover:border-high hover:text-high"
