@@ -122,6 +122,11 @@ export const RichEditor = forwardRef<
 
   const editor = useEditor({
     immediatelyRender: false,
+    // tiptap 既定の毎トランザクション再レンダは composing 中も止まらない。ここは
+    // ツールバーの active 表示のために onTransaction/onSelectionUpdate で自前に
+    // force しており（いずれも composing ガード済み）、tiptap 既定の再レンダは
+    // 二重かつ無ガードで害になるだけ。無効化して自前 force だけに一本化する。
+    shouldRerenderOnTransaction: false,
     extensions: [
       Document,
       Paragraph,
