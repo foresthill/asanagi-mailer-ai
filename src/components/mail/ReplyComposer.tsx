@@ -90,6 +90,11 @@ async function fetchWithTimeout(
   }
 }
 
+// 初回下書きの「最初のトークンが来るまで」の上限。オンプレ/ローカルAIが接続不可・
+// 無応答のとき、スピナーが永久に回る（サーバのルートが返らない）のを防ぐ安全網。
+// 接続済みで遅いだけなら逐次が始まった時点で解除する＝生成は途中で打ち切らない。
+const AI_DRAFT_TTFT_TIMEOUT_MS = 45_000;
+
 interface HistoryItem {
   id: string;
   instruction: string;
@@ -155,6 +160,9 @@ export function ReplyComposer({
   // 下書きが逐次到着し始めたら true。全面オーバーレイを外してエディタに流れる
   // 本文を見せる（＝逐語の意味）。生成完了まで送信はロックしたまま。
   const [streamingDraft, setStreamingDraft] = useState(false);
+  // AI初回下書きが接続不可・無応答・エラーで作れなかった（引用付きの手書き用
+  // テンプレにフォールバック済み）。接続復帰後に「AIで再生成」を出す目印。
+  const [aiFailed, setAiFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
   // Persistent send error (draft is kept) — clearer than a transient alert
@@ -198,6 +206,16 @@ export function ReplyComposer({
   const instrIme = instrImeRef.current;
   // In-flight AI request — 中止 button aborts it (initial draft / suggest).
   const abortRef = useRef<AbortController | null>(null);
+  // Guards async state updates (initial-draft generation & regenerate) against a
+  // composer that unmounted mid-flight. Mirrors the old per-effect `active` flag,
+  // but shared so a button-triggered regenerate uses the same guard.
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // Tracks the draft id this composer owns (from reopening a saved draft, or
   // assigned when we auto-retain after a send failure). Reused so a failed
   // retry updates the SAME 未送信 draft instead of piling up duplicates.
@@ -320,6 +338,144 @@ export function ReplyComposer({
   const withQuote = (text: string) =>
     init.quote ? `${text.replace(/\s+$/, "")}\n\n${init.quote}` : text;
 
+  // AI初回下書きの生成（初回マウント時と「AIで再生成」ボタンで共用）。接続不可・
+  // 無応答でスピナーが永久に回らないよう、最初のトークンが来るまでに安全網タイマを
+  // 置く。失敗時は必ず引用付きの手書きテンプレにフォールバックし、aiFailed を立てる。
+  const runAiDraft = async (ctrl: AbortController) => {
+    const source = init.source;
+    if (!source) return;
+    const isForward = init.kind === "forward";
+    if (mountedRef.current) {
+      setGenerating(true);
+      setStreamingDraft(false);
+      setAiFailed(false);
+      setNote(null);
+    }
+    let got = false; // 使えるスナップショットを1つでも受け取ったか
+    let timedOut = false;
+    // 最初のスナップショットが来る前に時間切れ＝接続不可/無応答とみなして中断。
+    // 逐次が始まれば（got=true）このタイマは解除し、遅いだけの生成は打ち切らない。
+    const timer = setTimeout(() => {
+      if (!got) {
+        timedOut = true;
+        ctrl.abort();
+      }
+    }, AI_DRAFT_TTFT_TIMEOUT_MS);
+    try {
+      const res = await fetch("/api/ai/reply", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          email: source,
+          // Conversation so far (oldest first) — drafting context.
+          history: init.history,
+          guidance: isForward ? t("composer.ai.forwardIntro") : undefined,
+        }),
+      });
+      if (!res.ok) {
+        // 生成前エラー（設定不備等）はJSONで返る。定型文にフォールバック。
+        const data = await res.json().catch(() => ({}));
+        if (!mountedRef.current) return;
+        setInitialDraft(isForward ? init.body : withQuote(init.body));
+        if (data.error) {
+          setNote(t("composer.toast.genFailed"));
+          setAiFailed(true);
+        }
+        return;
+      }
+      // NDJSON（1行＝下書きスナップショット）を逐次読みし、届いた端から
+      // エディタへ流し込む（生成中はエディタはオーバーレイでロック）。
+      const applySnap = (o: { subject?: string; body?: string }) => {
+        if (isForward) {
+          // Keep the Fwd: subject; the AI note sits above the quote block.
+          setInitialDraft(`${(o.body ?? "").trim()}\n${init.body}`);
+        } else {
+          // 件名は用意済みの「Re: 元件名」を保持する。AIに件名を作り直させると
+          // スレッドの件名が勝手に変わって困る（ユーザー報告）。件名を変えたい
+          // ときは件名欄の ✨ ボタン（generateSubject）で任意に生成できる。
+          setInitialDraft(withQuote(o.body ?? ""));
+        }
+      };
+      const reader = res.body?.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let failed = false;
+      const handleLine = (line: string) => {
+        const s = line.trim();
+        if (!s) return;
+        let o: {
+          subject?: string;
+          body?: string;
+          done?: boolean;
+          ai?: boolean;
+          error?: string;
+        };
+        try {
+          o = JSON.parse(s);
+        } catch {
+          return; // 不完全行は無視（通常は buf 側に残る）
+        }
+        if (o.error) {
+          failed = true;
+          return;
+        }
+        if (!got) {
+          clearTimeout(timer); // 初回トークン到着＝接続OK。安全網を解除。
+          setStreamingDraft(true); // エディタを表に出す
+        }
+        got = true;
+        applySnap(o);
+        // AIの本文（引用前）を控え、送信時に実送信との差分を学習する。
+        if (o.done && o.ai && !isForward && o.body) aiBaselineRef.current = o.body;
+      };
+      if (reader) {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!mountedRef.current) return;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split("\n");
+          buf = lines.pop() ?? ""; // 末尾の未完行は次回へ
+          for (const ln of lines) handleLine(ln);
+        }
+        if (buf) handleLine(buf); // 最終行
+      }
+      if (!mountedRef.current) return;
+      if (failed || !got) {
+        // AI生成が失敗（クレジット切れ等）でも、引用付きの定型文を必ず用意して
+        // 手書きできるようにする（引用が消える問題の修正）。
+        setInitialDraft(isForward ? init.body : withQuote(init.body));
+        if (failed) {
+          setNote(t("composer.toast.genFailed"));
+          setAiFailed(true);
+        }
+      }
+    } catch (e) {
+      // Cancelled / timed out / failed → fall back to the plain template (editable).
+      if (!mountedRef.current) return;
+      setInitialDraft(isForward ? init.body : withQuote(init.body));
+      if ((e as Error).name === "AbortError") {
+        if (timedOut) {
+          // 接続不可・無応答でタイムアウト＝「つなぎ直して再生成」導線を出す。
+          setNote(t("composer.toast.genTimeout"));
+          setAiFailed(true);
+        } else {
+          setNote(t("composer.toast.genCancelled")); // ユーザーが「中止して自分で書く」
+        }
+      } else {
+        setNote(t("composer.toast.genFailed"));
+        setAiFailed(true);
+      }
+    } finally {
+      clearTimeout(timer);
+      if (mountedRef.current) {
+        setGenerating(false);
+        setStreamingDraft(false);
+      }
+    }
+  };
+
   useEffect(() => {
     if (init.mode === "plain" || !init.source) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot init, no fetch
@@ -327,116 +483,23 @@ export function ReplyComposer({
       setGenerating(false);
       return;
     }
-    const source = init.source;
-    const isForward = init.kind === "forward";
-    let active = true;
     const ctrl = new AbortController();
     abortRef.current = ctrl;
-    (async () => {
-      setGenerating(true);
-      try {
-        const res = await fetch("/api/ai/reply", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          signal: ctrl.signal,
-          body: JSON.stringify({
-            email: source,
-            // Conversation so far (oldest first) — drafting context.
-            history: init.history,
-            guidance: isForward
-              ? t("composer.ai.forwardIntro")
-              : undefined,
-          }),
-        });
-        if (!res.ok) {
-          // 生成前エラー（設定不備等）はJSONで返る。定型文にフォールバック。
-          const data = await res.json().catch(() => ({}));
-          if (!active) return;
-          setInitialDraft(isForward ? init.body : withQuote(init.body));
-          if (data.error) setNote(t("composer.toast.genFailed"));
-          return;
-        }
-        // NDJSON（1行＝下書きスナップショット）を逐次読みし、届いた端から
-        // エディタへ流し込む（生成中はエディタはオーバーレイでロック）。
-        const applySnap = (o: { subject?: string; body?: string }) => {
-          if (isForward) {
-            // Keep the Fwd: subject; the AI note sits above the quote block.
-            setInitialDraft(`${(o.body ?? "").trim()}\n${init.body}`);
-          } else {
-            // 件名は用意済みの「Re: 元件名」を保持する。AIに件名を作り直させると
-            // スレッドの件名が勝手に変わって困る（ユーザー報告）。件名を変えたい
-            // ときは件名欄の ✨ ボタン（generateSubject）で任意に生成できる。
-            setInitialDraft(withQuote(o.body ?? ""));
-          }
-        };
-        const reader = res.body?.getReader();
-        const decoder = new TextDecoder();
-        let buf = "";
-        let got = false; // 使えるスナップショットを1つでも受け取ったか
-        let failed = false;
-        const handleLine = (line: string) => {
-          const s = line.trim();
-          if (!s) return;
-          let o: {
-            subject?: string;
-            body?: string;
-            done?: boolean;
-            ai?: boolean;
-            error?: string;
-          };
-          try {
-            o = JSON.parse(s);
-          } catch {
-            return; // 不完全行は無視（通常は buf 側に残る）
-          }
-          if (o.error) {
-            failed = true;
-            return;
-          }
-          if (!got) setStreamingDraft(true); // 初回スナップ→エディタを表に出す
-          got = true;
-          applySnap(o);
-          // AIの本文（引用前）を控え、送信時に実送信との差分を学習する。
-          if (o.done && o.ai && !isForward && o.body) aiBaselineRef.current = o.body;
-        };
-        if (reader) {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            if (!active) return;
-            buf += decoder.decode(value, { stream: true });
-            const lines = buf.split("\n");
-            buf = lines.pop() ?? ""; // 末尾の未完行は次回へ
-            for (const ln of lines) handleLine(ln);
-          }
-          if (buf) handleLine(buf); // 最終行
-        }
-        if (!active) return;
-        if (failed || !got) {
-          // AI生成が失敗（クレジット切れ等）でも、引用付きの定型文を必ず用意して
-          // 手書きできるようにする（引用が消える問題の修正）。
-          setInitialDraft(isForward ? init.body : withQuote(init.body));
-          if (failed) setNote(t("composer.toast.genFailed"));
-        }
-      } catch (e) {
-        // Cancelled or failed → fall back to the plain template (editable).
-        if (active) {
-          setInitialDraft(isForward ? init.body : withQuote(init.body));
-          if ((e as Error).name === "AbortError") setNote(t("composer.toast.genCancelled"));
-        }
-      } finally {
-        if (active) {
-          setGenerating(false);
-          setStreamingDraft(false);
-        }
-      }
-    })();
+    void runAiDraft(ctrl);
     return () => {
-      active = false;
       ctrl.abort(); // leaving the composer cancels the request too
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // AIで再生成（タイムアウト/失敗後、接続を直してからもう一度）。手書き中の本文を
+  // 上書きするため、失敗フォールバック直後の導線としてのみ出す（aiFailed）。
+  const regenerateAi = () => {
+    if (generating || !init.source) return;
+    const ctrl = new AbortController();
+    abortRef.current = ctrl;
+    void runAiDraft(ctrl);
+  };
 
   // Forwarding carries the original's attachments. The quote block only
   // reproduces text, so without this the attachments silently vanish on a
@@ -1366,6 +1429,15 @@ export function ReplyComposer({
             </div>
           ))}
           {note && <div className="text-xs text-fg-subtle">{note}</div>}
+          {aiFailed && !generating && (
+            <button
+              onClick={regenerateAi}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent-soft px-3 py-1.5 text-xs font-medium text-accent transition-colors hover:opacity-90"
+            >
+              <Sparkles className="size-3.5" />
+              {t("composer.regenerateAi")}
+            </button>
+          )}
           {trCheck && (
             <div className="rounded-lg border border-border bg-surface px-3 py-2 text-xs">
               <div className="mb-1 flex items-center gap-1.5">

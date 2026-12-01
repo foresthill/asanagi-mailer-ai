@@ -866,6 +866,9 @@ const ja: Dict = {
   "composer.toast.genFailed":
     "AIの下書きを生成できませんでした。引用はそのまま、手書きでどうぞ。",
   "composer.toast.genCancelled": "生成を中止しました（手書きでどうぞ）",
+  "composer.toast.genTimeout":
+    "AIに接続できず下書きを作れませんでした（引用は保持）。接続を確認して「AIで再生成」できます。",
+  "composer.regenerateAi": "AIで再生成",
   "composer.toast.noBody": "本文がありません",
   "composer.toast.suggestFailed": "提案の生成に失敗しました",
   "composer.toast.noKeyNoChange": "AIキー未設定のため変更なし",
@@ -1877,6 +1880,9 @@ const en: Dict = {
   "composer.toast.genFailed":
     "Couldn't generate an AI draft. The quote is kept — please write by hand.",
   "composer.toast.genCancelled": "Generation cancelled (write by hand)",
+  "composer.toast.genTimeout":
+    "Couldn't reach the AI to draft (quote kept). Check the connection, then “Regenerate with AI”.",
+  "composer.regenerateAi": "Regenerate with AI",
   "composer.toast.noBody": "No body text",
   "composer.toast.suggestFailed": "Couldn't generate a suggestion",
   "composer.toast.noKeyNoChange": "No AI key, so no change",
@@ -2972,6 +2978,9 @@ const fr: Dict = {
   "composer.toast.genFailed":
     "Impossible de générer un brouillon IA. La citation est conservée — écrivez à la main.",
   "composer.toast.genCancelled": "Génération annulée (écrivez à la main)",
+  "composer.toast.genTimeout":
+    "Impossible de joindre l'IA pour rédiger (citation conservée). Vérifiez la connexion, puis « Régénérer avec l'IA ».",
+  "composer.regenerateAi": "Régénérer avec l'IA",
   "composer.toast.noBody": "Aucun corps de texte",
   "composer.toast.suggestFailed": "Impossible de générer une suggestion",
   "composer.toast.noKeyNoChange": "Pas de clé IA, aucun changement",
@@ -4009,6 +4018,9 @@ const zh: Dict = {
     "仅撰写把此邮件转发给第三方的简短前言。包含 2–3 行要点摘要；不要称呼、署名，也不要重新引用原文。",
   "composer.toast.genFailed": "无法生成 AI 草稿。引用已保留——请手动撰写。",
   "composer.toast.genCancelled": "已取消生成（请手动撰写）",
+  "composer.toast.genTimeout":
+    "无法连接 AI 生成草稿（引用已保留）。请检查连接后“用 AI 重新生成”。",
+  "composer.regenerateAi": "用 AI 重新生成",
   "composer.toast.noBody": "没有正文",
   "composer.toast.suggestFailed": "无法生成建议",
   "composer.toast.noKeyNoChange": "没有 AI 密钥，故未做更改",
