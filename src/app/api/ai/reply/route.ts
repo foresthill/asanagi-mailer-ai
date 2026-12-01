@@ -22,8 +22,11 @@ import type { DraftRequest } from "@/lib/types";
 
 export const maxDuration = 60;
 
+// 返信は件名を AI に作らせない。スレッドの件名「Re: …」を保つのが既定として
+// 正しく（勝手に件名が変わると困る、というユーザー報告）、件名を変えたいときは
+// 件名欄の ✨ ボタン（別ルート /api/ai/subject）で任意に生成できる。body だけを
+// スキーマにすることで、モデルが body を先頭から流す＝初回表示（TTFT）も速くなる。
 const draftSchema = z.object({
-  subject: z.string(),
   body: z.string(),
 });
 
@@ -163,19 +166,17 @@ export async function POST(req: Request) {
         try {
           for await (const partial of result.partialObjectStream) {
             send({
-              subject: safeUnmask(partial.subject, false),
               body: safeUnmask(partial.body, false),
               done: false,
             });
           }
           const object = await result.object;
-          const subject = cfg.piiMask ? masker.unmask(object.subject) : object.subject;
           const body = cfg.piiMask ? masker.unmask(object.body) : object.body;
-          send({ subject, body, done: true, ai: true });
+          send({ body, done: true, ai: true });
           const usage = await result.usage;
           logAiUsage("reply", cfg.model, usage?.inputTokens, usage?.outputTokens, {
             prompt: logged,
-            response: JSON.stringify({ subject, body }, null, 2),
+            response: JSON.stringify({ body }, null, 2),
             maskAudit: cfg.piiMask
               ? auditOutgoing("reply", masker, logged)
               : undefined,
