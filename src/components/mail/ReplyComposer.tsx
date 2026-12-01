@@ -461,7 +461,10 @@ export function ReplyComposer({
           setNote(t("composer.toast.genTimeout"));
           setAiFailed(true);
         } else {
-          setNote(t("composer.toast.genCancelled")); // ユーザーが「中止して自分で書く」
+          // ユーザーが「中止して自分で書く」。手書きに切り替えつつ、気が変わって
+          // 接続し直したときのために「AIで再生成」導線も残す。
+          setNote(t("composer.toast.genCancelled"));
+          setAiFailed(true);
         }
       } else {
         setNote(t("composer.toast.genFailed"));
