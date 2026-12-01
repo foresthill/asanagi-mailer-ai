@@ -2,7 +2,12 @@ import { NextResponse } from "next/server";
 import { streamObject } from "ai";
 import { z } from "zod";
 import { loadActiveAIConfig, resolveModel } from "@/lib/ai/model";
-import { COMPOSE_SYSTEM, composeContext, writingNoteBlock } from "@/lib/ai/prompts";
+import {
+  COMPOSE_SYSTEM,
+  composeContext,
+  signatureNameHint,
+  writingNoteBlock,
+} from "@/lib/ai/prompts";
 import {
   getReplySignature,
   getWritingNote,
@@ -76,15 +81,18 @@ export async function POST(req: Request) {
     }
     const pBrief = cfg.piiMask ? masker.mask(brief) : brief;
     const pNames = names.map((n) => (nerOn ? masker.maskName(n) ?? n : n));
-    const pSignature = nerOn && signature ? masker.mask(signature) : signature;
+    // 署名ブロックは AI に書かせず、コードで末尾に付与（下の finalBody）。AI へは名乗り用
+    // の見出し（会社名＋氏名など）だけをマスクして渡す（連絡先は渡さない＝local-first）。
+    const sigHint = signature ? signatureNameHint(signature) : "";
+    const pSigHint = nerOn && sigHint ? masker.mask(sigHint) : sigHint;
 
     const writingNote = await getWritingNote();
     const teamRules = await readTeamRules(await getTeamRulesSettings());
     const prompt = [
       composeContext(pBrief, pNames),
-      pSignature
-        ? `名乗り・署名は次を【そのまま】使ってください（これ以外の会社名・部署・住所・電話番号・メールアドレスを足さない）:\n${pSignature}`
-        : "署名は氏名のみにしてください。会社名・住所・電話番号・メールアドレス等は設定されていないので、創作せず書かないでください。",
+      pSigHint
+        ? `名乗り（挨拶の後に1行だけ）は「${pSigHint}」を使ってください。末尾の署名ブロック（会社名・部署・住所・電話番号・メールアドレス・氏名の列挙）は自分で書かない（アプリが自動で付けます）。本文は結びの挨拶で終える。`
+        : "末尾の署名ブロックは書かないでください（アプリが付けます）。本文は結びの挨拶で終える。名乗りを入れる場合は氏名のみにし、会社名・連絡先は創作しないでください。",
       writingNoteBlock(writingNote, teamRules),
     ]
       .filter(Boolean)
@@ -127,7 +135,9 @@ export async function POST(req: Request) {
           const object = await result.object;
           const subject = cfg.piiMask ? masker.unmask(object.subject) : object.subject;
           const body = cfg.piiMask ? masker.unmask(object.body) : object.body;
-          send({ subject, body, done: true, ai: true });
+          // 署名はコードで確定的に付与（AIには書かせていない・連絡先も渡していない）。
+          const finalBody = signature ? `${body.trimEnd()}\n\n${signature}` : body;
+          send({ subject, body: finalBody, done: true, ai: true });
           const usage = await result.usage;
           logAiUsage("compose", cfg.model, usage?.inputTokens, usage?.outputTokens, {
             prompt: logged,
