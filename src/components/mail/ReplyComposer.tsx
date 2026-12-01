@@ -95,6 +95,11 @@ async function fetchWithTimeout(
 // 接続済みで遅いだけなら逐次が始まった時点で解除する＝生成は途中で打ち切らない。
 const AI_DRAFT_TTFT_TIMEOUT_MS = 45_000;
 
+// 作成中の下書きを自動バックアップする間隔（最後の編集からこの秒数アイドルで保存）。
+// PCのフリーズ/クラッシュで書きかけを失わないための安全網。同じ draft id を使い回して
+// 上書き更新するだけなので、保存のたびにファイルが増える（＝容量を圧迫する）ことはない。
+const AUTOSAVE_MS = 2_500;
+
 interface HistoryItem {
   id: string;
   instruction: string;
@@ -169,6 +174,12 @@ export function ReplyComposer({
   // for the「送ったつもりが送れてない」problem.
   const [sendError, setSendError] = useState<string | null>(null);
   const [savingDraft, setSavingDraft] = useState(false);
+  // 自動バックアップ: 直近に自動保存した時刻（UIの小さな「自動保存」表示用）。
+  const [autosavedAt, setAutosavedAt] = useState<number | null>(null);
+  const autosaveBusyRef = useRef(false);
+  // この控えを autosave が「新規作成」したか。破棄時に消すのはこの場合だけ
+  // （既存の下書きを開いた場合や送信失敗の退避控えは破棄で消さない）。
+  const autosaveOwnedRef = useRef(false);
   const [showSchedule, setShowSchedule] = useState(false);
   const [confirm, setConfirm] = useState<{
     from: string;
@@ -871,6 +882,48 @@ export function ReplyComposer({
   }
 
   /**
+   * 作成中の下書きを静かに自動保存（デバウンスされた effect から呼ぶ）。手動保存と違い
+   * スピナーもトーストも出さず、onSavedDraft（＝コンポーザを閉じる）も呼ばない。送信/生成/
+   * レビュー中や、内容が空のときは保存しない。同じ draft id を使い回して1件を上書き更新。
+   */
+  async function autosaveNow() {
+    if (autosaveBusyRef.current) return;
+    if (sending || savingDraft || generating || busy || reviewing) return;
+    const msg = outgoing(); // editor ref 直読みで最新の本文を保存
+    if (!msg.body.trim() && !(msg.subject ?? "").trim() && !recipients.to.trim()) return;
+    autosaveBusyRef.current = true;
+    try {
+      const res = await fetch("/api/drafts", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ id: retainedIdRef.current, ...msg }),
+      });
+      if (!res.ok) return; // best-effort — 次の間隔で再試行
+      const data = await res.json().catch(() => ({}));
+      if (data?.draft?.id) {
+        const firstTime = !retainedIdRef.current;
+        retainedIdRef.current = data.draft.id;
+        // 新規コンポーズで autosave が初めて控えを作った → 破棄時に消してよい印。
+        if (firstTime && !init.draftId) autosaveOwnedRef.current = true;
+        setAutosavedAt(Date.now());
+      }
+    } catch {
+      /* best-effort — 次の間隔で再試行 */
+    } finally {
+      autosaveBusyRef.current = false;
+    }
+  }
+
+  /**
+   * 「破棄」時: autosave が新規作成した控えなら消してから閉じる（破棄の意図を尊重）。
+   * 既存の下書きを開いた場合（init.draftId）や送信失敗の退避控えは、誤って消さないため残す。
+   */
+  function discardAndClose() {
+    if (autosaveOwnedRef.current && retainedIdRef.current) void discardSavedDraft();
+    onClose();
+  }
+
+  /**
    * A send/schedule attempt FAILED → auto-retain the message as a「未送信」
    * draft so it is NEVER lost, and refresh the sidebar alert. The composer
    * stays open (the caller keeps the red banner) so the user can retry at once.
@@ -1002,6 +1055,31 @@ export function ReplyComposer({
 
   const effectiveBody = richMode ? richText : body;
 
+  // 下書きの自動バックアップ: 内容が「初期状態から編集された」ときだけ、一定アイドルで
+  // 静かに保存する。初期状態のまま（開いただけ／AI下書きに未着手）では保存せず、下書き
+  // 一覧が無駄に増えないようにする。本文入力は debounce 済みの body/richText で追従する。
+  const autosaveEdited =
+    effectiveBody.trim() !== (initialDraft ?? "").trim() ||
+    subject.trim() !== (init.subject ?? "").trim();
+  useEffect(() => {
+    if (!autosaveEdited) return;
+    if (sending || savingDraft || generating || busy || reviewing) return;
+    const id = setTimeout(() => void autosaveNow(), AUTOSAVE_MS);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    effectiveBody,
+    subject,
+    recipients,
+    attachments,
+    autosaveEdited,
+    sending,
+    savingDraft,
+    generating,
+    busy,
+    reviewing,
+  ]);
+
   const canSend =
     !sending &&
     !generating &&
@@ -1041,7 +1119,7 @@ export function ReplyComposer({
             <Maximize2 className="size-4" />
           </button>
           <button
-            onClick={onClose}
+            onClick={discardAndClose}
             title={t("composer.discardClose")}
             className="grid size-7 shrink-0 place-items-center rounded-md text-fg-muted hover:bg-surface-2"
           >
@@ -1091,7 +1169,7 @@ export function ReplyComposer({
               </button>
             )}
             <button
-              onClick={onClose}
+              onClick={discardAndClose}
               className="grid size-7 place-items-center rounded-md text-fg-muted hover:bg-surface-2"
             >
               <X className="size-4" />
@@ -1352,18 +1430,27 @@ export function ReplyComposer({
                 {t("composer.scheduleShort")}
               </button>
 
-              {/* ③ 下書き / 破棄（右寄せ） */}
+              {/* ③ 自動保存の表示 / 下書き / 破棄（右寄せ） */}
+              {autosavedAt && (
+                <span
+                  className="ml-auto flex shrink-0 items-center gap-1 text-[11px] text-fg-subtle"
+                  title={t("composer.autosaved.title")}
+                >
+                  <Check className="size-3 text-emerald-500" />
+                  {t("composer.autosaved")}
+                </span>
+              )}
               <button
                 onClick={saveDraft}
                 disabled={!canSaveDraft}
                 title={t("composer.saveDraft.title")}
-                className="ml-auto flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm text-fg-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-50"
+                className={`${autosavedAt ? "" : "ml-auto "}flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 py-2 text-sm text-fg-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-50`}
               >
                 {savingDraft ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
                 {t("composer.saveDraft")}
               </button>
               <button
-                onClick={onClose}
+                onClick={discardAndClose}
                 title={t("composer.discard")}
                 className="grid size-9 shrink-0 place-items-center rounded-lg text-fg-muted transition-colors hover:bg-surface-2 hover:text-high"
               >
