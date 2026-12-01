@@ -7,6 +7,7 @@ import {
   emailContext,
   historyContext,
   replyPerspective,
+  signatureNameHint,
   writingNoteBlock,
 } from "@/lib/ai/prompts";
 import {
@@ -130,7 +131,12 @@ export async function POST(req: Request) {
 
     const target = cfg.piiMask ? masker.maskEmail(email) : email;
     const maskedHistory = cfg.piiMask ? history?.map((m) => masker.maskEmail(m)) : history;
-    const pSignature = nerOn && signature ? masker.mask(signature) : signature;
+    // 署名ブロックは AI に書かせず、コードで末尾に付与する（下の finalBody）。AI へは
+    // 名乗り用の見出し（会社名＋氏名など、連絡先行は除く）だけをマスクして渡す。
+    // こうすると電話/メール等の連絡先が AI に渡らず、弱いモデルが他人の署名を写す
+    // 事故（他人の署名の写し込み）も構造的に起きない。
+    const sigHint = signature ? signatureNameHint(signature) : "";
+    const pSigHint = nerOn && sigHint ? masker.mask(sigHint) : sigHint;
     const writingNote = await getWritingNote();
     const teamRules = await readTeamRules(await getTeamRulesSettings());
     const prompt = [
@@ -141,7 +147,7 @@ export async function POST(req: Request) {
         selfName: pSelfName,
         counterpartyName: pCounterparty,
         mode,
-        signature: pSignature,
+        signature: pSigHint,
         others: pOthers,
       }),
       writingNoteBlock(writingNote, teamRules),
@@ -194,7 +200,11 @@ export async function POST(req: Request) {
           }
           const object = await result.object;
           const body = cfg.piiMask ? masker.unmask(object.body) : object.body;
-          send({ body, done: true, ai: true });
+          // 署名はここでコードが確定的に付与（AI の出力には含めさせていない）。実データ
+          // の署名（電話/メール等）はAIに渡していないので local-first も保てる。引用は
+          // クライアント側で署名のさらに下に付く。
+          const finalBody = signature ? `${body.trimEnd()}\n\n${signature}` : body;
+          send({ body: finalBody, done: true, ai: true });
           const usage = await result.usage;
           logAiUsage("reply", cfg.model, usage?.inputTokens, usage?.outputTokens, {
             prompt: logged,
