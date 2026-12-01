@@ -70,6 +70,13 @@ export const DraftEditor = forwardRef<
 
   const editor = useEditor({
     immediatelyRender: false,
+    // tiptap v3 の既定は「毎トランザクション（＝1打鍵・IME変換の各ステップ）で React
+    // 再レンダ」。この再レンダは composing 中も止まらず、WKWebView では変換中の再描画が
+    // 入力位置を乱す／内容が飛ぶ事故を招く（RichEditor が自前 force を composing で
+    // ガードしているのと同じ懸念）。このエディタは再レンダ不要（ツールバー無し・選択は
+    // onSelectionUpdate コールバックで親へ通知）なので無効化し、入力のもたつきと
+    // 「全文が飛ぶ」を断つ。本文の確定読みは editor ref 直読みなので影響しない。
+    shouldRerenderOnTransaction: false,
     extensions: [
       SingleDocument,
       Paragraph,
