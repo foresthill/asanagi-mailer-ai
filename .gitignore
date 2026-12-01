@@ -52,3 +52,6 @@ next-env.d.ts
 
 # Bundled Node runtime binary (fetched in CI, ~100MB — never commit)
 src-tauri/binaries/
+
+# Local PII blocklist for the pre-commit guard — holds real strings, keep local
+.githooks/*.local.txt

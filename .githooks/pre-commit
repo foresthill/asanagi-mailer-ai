@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# ------------------------------------------------------------------------------
+# Asanagi pre-commit guard — keep real mail data / PII out of tracked files.
+#
+# Root cause of the #482/#483 leak: a real counterparty org name (from actual
+# mail) was written into CHANGELOG / docs as an "example" and pushed to a PUBLIC
+# repo. This hook is the mechanical backstop; the behavioural rule in AGENTS.md
+# ("成果物の例は必ず架空にする") is the primary guard.
+#
+# Activate once per clone:
+#     git config core.hooksPath .githooks
+#
+# What it blocks:
+#   1) Any staged path under .data/  (local mail cache, OAuth tokens, drafts).
+#   2) Any staged ADDED content containing a string listed in the LOCAL,
+#      gitignored blocklist .githooks/pii-blocklist.local.txt
+#      (the list holds the real strings, so it must never be committed).
+#
+# Bypass (discouraged, only after eyeballing the diff): git commit --no-verify
+# ------------------------------------------------------------------------------
+set -euo pipefail
+
+fail=0
+root="$(git rev-parse --show-toplevel)"
+
+# 1) Never commit anything under .data/ (even via `git add -f`).
+staged_paths="$(git diff --cached --name-only || true)"
+data_hits="$(printf '%s\n' "$staged_paths" | grep -E '(^|/)\.data/' || true)"
+if [ -n "$data_hits" ]; then
+  echo "✋ commit blocked: .data/ 配下はローカル専用です（実メール/トークン/下書き）。" >&2
+  echo "   該当: $(printf '%s' "$data_hits" | tr '\n' ' ')" >&2
+  fail=1
+fi
+
+# 2) Block known-sensitive literals (local blocklist; PII never stored in repo).
+blocklist="$root/.githooks/pii-blocklist.local.txt"
+if [ -f "$blocklist" ]; then
+  added="$(git diff --cached --unified=0 | grep -aE '^\+' | grep -avE '^\+\+\+' || true)"
+  if [ -n "$added" ]; then
+    while IFS= read -r term; do
+      [ -z "$term" ] && continue
+      case "$term" in \#*) continue ;; esac
+      if printf '%s' "$added" | grep -aFq -- "$term"; then
+        # Do NOT echo the matched term — avoid re-printing PII into logs.
+        echo "✋ commit blocked: PII ブロックリストに一致する文字列が staged 内容に含まれています。" >&2
+        echo "   実データ（メール本文・氏名・組織名・住所・連絡先）を成果物に書かないでください。" >&2
+        echo "   例が必要なら架空の値（◯◯市役所 / 山田太郎 / example.com）を使ってください。" >&2
+        fail=1
+        break
+      fi
+    done < "$blocklist"
+  fi
+fi
+
+if [ "$fail" -ne 0 ]; then
+  echo "" >&2
+  echo "   どうしても必要な場合のみ（内容を確認の上）: git commit --no-verify" >&2
+  exit 1
+fi
+exit 0

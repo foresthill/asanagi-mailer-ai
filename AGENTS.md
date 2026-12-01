@@ -15,6 +15,14 @@ AIネイティブなメールクライアント（local-first）。設計の正�
 - **抽象化の継ぎ目を守る**: 機能コードは `EmailProvider`（lib/email/provider.ts）と `resolveModel()`（lib/ai/model.ts）にだけ依存。Gmail/IMAP/Claude/OpenRouter の具体を UI・APIルートに直接書かない。
 - **設定の優先順位**: アプリ内設定（.data） > 環境変数 > 自動検出。
 
+## 成果物に実データを書かない（PII ガードレール）
+
+**コミットする成果物（コード・コメント・CHANGELOG・docs・コミットメッセージ・PR本文）に、実メール（`.data/`）由来の実データを書かない。** このリポジトリは **PUBLIC**。例・サンプル・バグ再現例は必ず**明らかに架空の値**（`◯◯市役所 □□課` / `山田太郎` / `example.com` / `03-0000-0000`）を使い、実在の組織名・人名・住所・電話・メールアドレス・メール本文の断片を転記しない。
+
+- 背景: #482/#483 で実在の行政部署名を CHANGELOG/docs の「例」に書いて public に push した事故があった（履歴書き換えで除去済み・旧コミットSHAには残存）。
+- 機械的バックストップ: `.githooks/pre-commit`。**新規clone/環境では一度だけ `git config core.hooksPath .githooks` が必要**。`.data/` 配下の stage と、ローカル blocklist（`.githooks/pii-blocklist.local.txt`・gitignore）一致をブロックする。新たに「絶対に出したくない実文字列」が出たら blocklist に追記する（**このファイル自体は絶対にコミットしない**。`Naoya Morioka` は正当な署名IDなので登録しない）。
+- ユーザーのメールアドレス等の個人情報は外部サービス（ログ/URL/APIボディ）にも出さない（local-first）。
+
 ## アーキテクチャ早見
 
 - メールID（API層）は**アカウント修飾** `{account}/{providerId}`（例 `gmail/18c…`, `imap/INBOX:5`）。`/api/emails/[id]` が分解して該当プロバイダへルーティング。返信・予約送信は元メールの `account` から送る。
