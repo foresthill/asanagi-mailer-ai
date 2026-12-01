@@ -101,11 +101,32 @@ export async function POST(req: Request) {
         email.body,
         email.from.name,
         ...(email.to?.map((t) => t.name) ?? []),
+        ...(email.cc?.map((t) => t.name) ?? []),
         ...(history?.flatMap((h) => [h.subject, h.body]) ?? []),
       ]);
     }
     const pSelfName = nerOn ? masker.maskName(selfName) : selfName;
     const pCounterparty = nerOn ? masker.maskName(counterpartyName) : counterpartyName;
+
+    // 登場人物の「同報」= 宛先/Cc から自分と主たる相手を除いた面々。複数名スレッドで
+    // 「誰が誰か」を取り違えないよう、役割表としてプロンプトに渡す（名前はマスク済み）。
+    const selfLc = selfAddr;
+    const mainLc = (
+      mode === "followup" ? email.to?.[0]?.email : email.from.email
+    )?.toLowerCase();
+    const seenAddr = new Set<string>();
+    const pOthers = [...(email.to ?? []), ...(email.cc ?? [])]
+      .filter((a) => {
+        const e = a.email?.toLowerCase();
+        if (!e || e === selfLc || e === mainLc || seenAddr.has(e)) return false;
+        seenAddr.add(e);
+        return true;
+      })
+      .map((a) => {
+        const nm = a.name?.trim();
+        if (nm) return (nerOn ? masker.maskName(nm) : nm) ?? nm;
+        return cfg.piiMask ? masker.mask(a.email) : a.email;
+      });
 
     const target = cfg.piiMask ? masker.maskEmail(email) : email;
     const maskedHistory = cfg.piiMask ? history?.map((m) => masker.maskEmail(m)) : history;
@@ -121,6 +142,7 @@ export async function POST(req: Request) {
         counterpartyName: pCounterparty,
         mode,
         signature: pSignature,
+        others: pOthers,
       }),
       writingNoteBlock(writingNote, teamRules),
       guidance ? `補足の指示: ${guidance}` : "",
