@@ -363,7 +363,9 @@ export function ReplyComposer({
             // Keep the Fwd: subject; the AI note sits above the quote block.
             setInitialDraft(`${(o.body ?? "").trim()}\n${init.body}`);
           } else {
-            if (o.subject) setSubject(o.subject);
+            // 件名は用意済みの「Re: 元件名」を保持する。AIに件名を作り直させると
+            // スレッドの件名が勝手に変わって困る（ユーザー報告）。件名を変えたい
+            // ときは件名欄の ✨ ボタン（generateSubject）で任意に生成できる。
             setInitialDraft(withQuote(o.body ?? ""));
           }
         };
