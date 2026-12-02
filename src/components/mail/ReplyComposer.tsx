@@ -205,7 +205,9 @@ export function ReplyComposer({
   const [attaching, setAttaching] = useState(false);
   const [dragging, setDragging] = useState(false);
   // HTML送信: default on when replying to an HTML mail or reopening an HTML draft.
-  const [htmlSend, setHtmlSend] = useState<boolean>(Boolean(init.html || init.source?.html));
+  const [htmlSend, setHtmlSend] = useState<boolean>(
+    init.htmlSend ?? Boolean(init.source?.html),
+  );
   // リッチ編集モード: rich HTML editor with inline images (opt-in). 添削 stays in
   // the plain editor; rich mode implies HTML send.
   const [richMode, setRichMode] = useState(false);
@@ -914,6 +916,19 @@ export function ReplyComposer({
     };
   }
 
+  /**
+   * Payload for SAVING a draft (manual or autosave). Same as outgoing() but with
+   * the heavy built `html` dropped — for replies it embeds the quoted original
+   * (inline base64 images included) and can reach 10MB+ per draft, bloating
+   * drafts.json. The html is rebuilt from body+quote at send time; a draft only
+   * needs the htmlSend flag to restore the toggle on reopen.
+   */
+  function outgoingForDraft() {
+    const { html: _html, ...rest } = outgoing();
+    void _html;
+    return { ...rest, htmlSend };
+  }
+
   /** Add picked/dropped files as attachments, enforcing the total size cap. */
   async function addFiles(files: FileList | File[]) {
     setSendError(null);
@@ -992,7 +1007,7 @@ export function ReplyComposer({
       const res = await fetch("/api/drafts", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: retainedIdRef.current, ...outgoing() }),
+        body: JSON.stringify({ id: retainedIdRef.current, ...outgoingForDraft() }),
       });
       if (!res.ok) {
         setSendError(t("composer.toast.draftSaveFailed"));
@@ -1016,7 +1031,7 @@ export function ReplyComposer({
   async function autosaveNow() {
     if (autosaveBusyRef.current) return;
     if (sending || savingDraft || generating || busy || reviewing) return;
-    const msg = outgoing(); // editor ref 直読みで最新の本文を保存
+    const msg = outgoingForDraft(); // editor ref 直読みで最新の本文を保存（html は除外）
     if (!msg.body.trim() && !(msg.subject ?? "").trim() && !recipients.to.trim()) return;
     autosaveBusyRef.current = true;
     try {
@@ -1063,7 +1078,7 @@ export function ReplyComposer({
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           id: retainedIdRef.current,
-          ...outgoing(),
+          ...outgoingForDraft(),
           failedSend: { error, at: new Date().toISOString() },
         }),
       });

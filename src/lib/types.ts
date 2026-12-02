@@ -204,6 +204,14 @@ export interface SavedDraft extends OutgoingMessage {
   /** ISO 8601 last-updated time. */
   updatedAt: string;
   /**
+   * Whether HTML送信 was on when the draft was saved. Persisted INSTEAD of the
+   * built `html` (inherited from OutgoingMessage): a reply's html embeds the
+   * quoted original — including inline base64 images — and can reach 10MB+ per
+   * draft, bloating drafts.json. The html is rebuilt from body+quote at send
+   * time, so a draft only needs this flag to restore the toggle on reopen.
+   */
+  htmlSend?: boolean;
+  /**
    * Set when a send ATTEMPT failed and the composed message was auto-retained
    * here so it is never lost. Drives the sidebar「未送信」alert. Absent for an
    * ordinary draft; cleared by deleting the draft on a successful resend.
