@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Sparkles,
   Send,
@@ -18,6 +18,7 @@ import {
   Maximize2,
   ShieldCheck,
   Languages,
+  ChevronRight,
 } from "lucide-react";
 import { ScheduleDialog } from "./ScheduleDialog";
 import { SendConfirmDialog } from "./SendConfirmDialog";
@@ -43,7 +44,7 @@ import {
   formatAddressList,
   looksLikeAddressList,
   parseAddressList,
-  splitQuotedDraft,
+  separateQuote,
   type ComposeInit,
 } from "./compose";
 import type { AccountInfo } from "@/lib/email/accounts";
@@ -264,7 +265,7 @@ export function ReplyComposer({
   async function runReview() {
     const current = richMode
       ? (richEditorRef.current?.getText() ?? richText)
-      : splitQuotedDraft(body, init.quote ?? "").head;
+      : (editorRef.current?.getText() ?? body);
     if (!current.trim()) {
       setNote(t("composer.toast.noBody"));
       return;
@@ -303,7 +304,7 @@ export function ReplyComposer({
   const translateCheck = async () => {
     const current = richMode
       ? (richEditorRef.current?.getText() ?? richText)
-      : splitQuotedDraft(body, init.quote ?? "").head;
+      : (editorRef.current?.getText() ?? body);
     if (!current.trim()) {
       setNote(t("composer.toast.noBody"));
       return;
@@ -350,8 +351,22 @@ export function ReplyComposer({
   // goes above the quoted original (subject stays "Fwd:").
   // Replies keep the quoted original below the new text (メールの礼儀:
   // top-posting with the ">" quote preserved for the recipient's context).
+  // 引用（元メッセージ）はエディタの外に read-only で置く。巨大スレッドを編集領域に
+  // 入れると、tiptap の単一段落（SingleDocument）が巨大化し、WKWebView が打鍵ごとに
+  // その段落全体を再レイアウトして入力がもたつく。fresh reply は init.quote、再開した
+  // 下書き（kind:"new"・フル本文で引用情報なし）は構造検出で head/引用を分離する。
+  // forward は従来どおり（引用＝転送元はエディタ内のまま）。
+  const { head: initialHead, quote: quoteText } = useMemo(() => {
+    if (init.kind === "forward") return { head: init.body, quote: "" };
+    if (init.quote) return { head: init.body, quote: init.quote };
+    return separateQuote(init.body);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- init はコンポーザ生存中は不変
+  }, []);
+  // 引用プレビュー（read-only）の開閉。既定は畳む（返信文に集中）。
+  const [showQuote, setShowQuote] = useState(false);
+  // 送信/保存時にだけ引用を本文へ再結合する（編集中は head だけを扱う）。
   const withQuote = (text: string) =>
-    init.quote ? `${text.replace(/\s+$/, "")}\n\n${init.quote}` : text;
+    quoteText ? `${text.replace(/\s+$/, "")}\n\n${quoteText}` : text;
 
   // AI初回下書きの生成（初回マウント時と「AIで再生成」ボタンで共用）。接続不可・
   // 無応答でスピナーが永久に回らないよう、最初のトークンが来るまでに安全網タイマを
@@ -392,7 +407,7 @@ export function ReplyComposer({
         // 生成前エラー（設定不備等）はJSONで返る。定型文にフォールバック。
         const data = await res.json().catch(() => ({}));
         if (!mountedRef.current) return;
-        setInitialDraft(isForward ? init.body : withQuote(init.body));
+        setInitialDraft(initialHead);
         if (data.error) {
           setNote(t("composer.toast.genFailed"));
           setAiFailed(true);
@@ -409,7 +424,7 @@ export function ReplyComposer({
           // 件名は用意済みの「Re: 元件名」を保持する。AIに件名を作り直させると
           // スレッドの件名が勝手に変わって困る（ユーザー報告）。件名を変えたい
           // ときは件名欄の ✨ ボタン（generateSubject）で任意に生成できる。
-          setInitialDraft(withQuote(o.body ?? ""));
+          setInitialDraft(o.body ?? "");
         }
       };
       const reader = res.body?.getReader();
@@ -460,7 +475,7 @@ export function ReplyComposer({
       if (failed || !got) {
         // AI生成が失敗（クレジット切れ等）でも、引用付きの定型文を必ず用意して
         // 手書きできるようにする（引用が消える問題の修正）。
-        setInitialDraft(isForward ? init.body : withQuote(init.body));
+        setInitialDraft(initialHead);
         if (failed) {
           setNote(t("composer.toast.genFailed"));
           setAiFailed(true);
@@ -469,7 +484,7 @@ export function ReplyComposer({
     } catch (e) {
       // Cancelled / timed out / failed → fall back to the plain template (editable).
       if (!mountedRef.current) return;
-      setInitialDraft(isForward ? init.body : withQuote(init.body));
+      setInitialDraft(initialHead);
       if ((e as Error).name === "AbortError") {
         if (timedOut) {
           // 接続不可・無応答でタイムアウト＝「つなぎ直して再生成」導線を出す。
@@ -497,7 +512,7 @@ export function ReplyComposer({
   useEffect(() => {
     if (init.mode === "plain" || !init.source) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- one-shot init, no fetch
-      setInitialDraft(init.kind === "new" ? init.body : withQuote(init.body));
+      setInitialDraft(initialHead);
       setGenerating(false);
       return;
     }
@@ -727,14 +742,11 @@ export function ReplyComposer({
       return;
     }
     const sel = scope === "selection" && selectionText ? selectionText : null;
-    // 添削は「自分が書いた文章」だけが対象。引用文(>付きの元メール)は切り離し、
-    // AIには head（自分の本文）だけ渡して、返ってきたら引用文を末尾に戻す。
-    const { head, tail } = splitQuotedDraft(body, init.quote ?? "");
-    // 選択範囲が引用文の中なら、添削しない（自分の文章を選ぶよう促す）。
-    if (sel && tail && !head.includes(sel)) {
-      setNote(t("composer.toast.quoteNoEdit"));
-      return;
-    }
+    // 引用は編集領域の外（read-only）に置いたので、エディタ内容＝自分の本文(head)。
+    // 以前は body=head+引用を splitQuotedDraft で毎回分割しており、そのズレで
+    // 「引用部分は添削できません」の誤判定や「全体の修正が効かない」事故が出ていた。
+    // 分割自体が不要になり両方解消（引用は AI に一切渡らない＝従来の意図も維持）。
+    const head = editorRef.current?.getText() ?? body;
     const ctrl = new AbortController();
     abortRef.current = ctrl;
     setBusy(true);
@@ -755,11 +767,7 @@ export function ReplyComposer({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? t("composer.toast.suggestFailed"));
-      const revisedHead: string = data.revised ?? head;
-      // 引用文をそのまま末尾に再結合（AIは引用文に一切触れていない）。
-      const revised: string = tail
-        ? `${revisedHead.replace(/\s+$/, "")}\n\n${tail}`
-        : revisedHead;
+      const revised: string = data.revised ?? head;
       // Fill the subject only if the user still hasn't typed one meanwhile.
       const proposedSubject =
         typeof data.subject === "string" && data.subject && !subject.trim()
@@ -798,19 +806,18 @@ export function ReplyComposer({
    * real HTML is preserved in a <blockquote> (sanitized), else the plain quote
    * is escaped. Returns undefined when HTML送信 is off.
    */
-  function buildHtml(plain?: string): string | undefined {
+  function buildHtml(headText?: string): string | undefined {
     if (!htmlSend) return undefined;
-    // 送信本文は debounce 中の body state ではなく editor ref を直読み（確実に最新）。
-    const src = plain ?? editorRef.current?.getText() ?? body;
-    const { head, tail } = splitQuotedDraft(src, init.quote ?? "");
-    const headHtml = plainTextToHtml(head || src);
+    // head（自分の本文）はエディタ ref を直読み（debounce中の body state より確実）。
+    // 引用はエディタ外の read-only（quoteText）を使う。元メールの実HTMLがあれば
+    // それを blockquote 化、無ければプレーン引用をエスケープして付ける。
+    const head = headText ?? editorRef.current?.getText() ?? body;
+    const headHtml = plainTextToHtml(head);
     let quoteHtml = "";
-    if (init.quote) {
-      if (init.source?.html) {
-        quoteHtml = quoteBlock(DOMPurify.sanitize(init.source.html));
-      } else if (tail) {
-        quoteHtml = quoteBlock(plainTextToHtml(tail));
-      }
+    if (quoteText) {
+      quoteHtml = init.source?.html
+        ? quoteBlock(DOMPurify.sanitize(init.source.html))
+        : quoteBlock(plainTextToHtml(quoteText));
     }
     return wrapHtmlBody(quoteHtml ? `${headHtml}<br>${quoteHtml}` : headHtml);
   }
@@ -841,13 +848,25 @@ export function ReplyComposer({
    *  leaving brings the text back (inline images are dropped). */
   function toggleRichMode() {
     if (!richMode) {
-      setRichSeed(wrapHtmlBody(plainTextToHtml(body)));
+      // リッチ編集に入るときは head に read-only 引用を足した HTML を種にする
+      // （リッチ側は従来どおり本文＋引用を1つの編集対象として扱う）。
+      const quoteHtml = quoteText
+        ? `<br>${
+            init.source?.html
+              ? quoteBlock(DOMPurify.sanitize(init.source.html))
+              : quoteBlock(plainTextToHtml(quoteText))
+          }`
+        : "";
+      setRichSeed(wrapHtmlBody(plainTextToHtml(body) + quoteHtml));
       setHtmlSend(true);
       setRichMode(true);
     } else {
+      // プレーンへ戻すときは引用を再分離し、エディタには head だけを戻す
+      // （引用を編集領域へ戻すと、また巨大段落になってもたつくため）。
       const text = richEditorRef.current?.getText() ?? richText;
-      setBody(text);
-      setInitialDraft(text);
+      const { head } = separateQuote(text, quoteText || undefined);
+      setBody(head);
+      setInitialDraft(head);
       setRichMode(false);
     }
   }
@@ -879,12 +898,13 @@ export function ReplyComposer({
         attachments: all.length ? all : undefined,
       };
     }
-    // 送信本文は debounce 中の body state ではなく editor ref を直読みして確定。
-    const text = editorRef.current?.getText() ?? body;
+    // head（自分の本文）は editor ref を直読み。送信/保存する本文は、編集領域の外に
+    // 置いた read-only の引用(quoteText)をここで再結合して完成させる。
+    const head = editorRef.current?.getText() ?? body;
     return {
       ...common,
-      body: text,
-      html: buildHtml(text),
+      body: withQuote(head),
+      html: buildHtml(head),
       attachments: attachments.length ? attachments : undefined,
     };
   }
@@ -943,7 +963,7 @@ export function ReplyComposer({
     if (!ai) return;
     const finalHead = richMode
       ? (richEditorRef.current?.getText() ?? richText)
-      : splitQuotedDraft(body, init.quote ?? "").head;
+      : (editorRef.current?.getText() ?? body);
     if (!finalHead.trim()) return;
     void fetch("/api/ai/writing-samples", {
       method: "POST",
@@ -1055,7 +1075,7 @@ export function ReplyComposer({
     const msg = outgoing(); // reads editor refs — fine in an event handler
     // Only inspect the user's own writing (head), not the quoted history —
     // otherwise every reply quoting a mail about 添付 would false-warn.
-    const head = splitQuotedDraft(msg.body, init.quote ?? "").head;
+    const head = editorRef.current?.getText() ?? body;
     const attachmentCount = msg.attachments?.length ?? 0;
     const warnings: string[] = [];
     if (!subject.trim()) warnings.push(t("composer.toast.subjectEmpty"));
@@ -1467,6 +1487,28 @@ export function ReplyComposer({
               </div>
             )}
           </div>
+          {/* 引用（元メッセージ）は read-only で編集領域の外に。編集領域に引用全文を
+              入れると巨大単一段落になり WKWebView で打鍵がもたつくため分離した。
+              既定は畳む。送信時は outgoing() がコードで本文へ再結合する。 */}
+          {!richMode && quoteText && (
+            <div className="mt-2 shrink-0 text-xs">
+              <button
+                type="button"
+                onClick={() => setShowQuote((v) => !v)}
+                className="flex items-center gap-1 text-fg-subtle transition-colors hover:text-fg-muted"
+              >
+                <ChevronRight
+                  className={`size-3.5 transition-transform ${showQuote ? "rotate-90" : ""}`}
+                />
+                {showQuote ? t("composer.quote.hide") : t("composer.quote.show")}
+              </button>
+              {showQuote && (
+                <pre className="mt-1 max-h-48 select-text overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-surface px-3 py-2 font-sans text-[13px] leading-6 text-fg-muted">
+                  {quoteText}
+                </pre>
+              )}
+            </div>
+          )}
         </div>
 
         {sendError && (

@@ -106,6 +106,43 @@ export function splitQuotedDraft(
   return { head: body, tail: "" };
 }
 
+/**
+ * Separate a draft body into the user's writing (head) and the quoted original
+ * (quote) so the quote can live READ-ONLY outside the editor. Keeping the
+ * quoted thread out of the editable ProseMirror doc stops WKWebView from
+ * re-laying-out one giant single paragraph on every keystroke (入力もたつき).
+ *
+ * - `knownQuote` given (fresh reply): exact match on the known quote block.
+ * - otherwise (reopened draft — stored body = head+quote, no separate quote):
+ *   structural detection — an attribution line ending `<addr>:` immediately
+ *   followed by ">"-quoted lines. Returns the whole body as head when neither
+ *   matches (plain new mail, or a reply without a quote).
+ */
+export function separateQuote(
+  body: string,
+  knownQuote?: string,
+): { head: string; quote: string } {
+  if (knownQuote) {
+    const idx = body.lastIndexOf(knownQuote);
+    if (idx >= 0) {
+      return { head: body.slice(0, idx).replace(/\s+$/, ""), quote: body.slice(idx) };
+    }
+  }
+  const lines = body.split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (
+      /<[^@\s]+@[^>\s]+>\s*:\s*$/.test(lines[i]) &&
+      /^>/.test(lines[i + 1] ?? "")
+    ) {
+      return {
+        head: lines.slice(0, i).join("\n").replace(/\s+$/, ""),
+        quote: lines.slice(i).join("\n"),
+      };
+    }
+  }
+  return { head: body, quote: "" };
+}
+
 /** Recipient metadata (from the contacts store) used to format the salutation. */
 export interface RecipientMeta {
   company?: string;
