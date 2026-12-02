@@ -2786,18 +2786,24 @@ export function MailApp({
           calendarTargets={calendarTargets}
         />
       )}
-      {/* classic: 一覧(左)｜本文(右)・幅ドラッグ可変。作成タブが前面の時は本文段を
-          退避し composer が受け持つ。 */}
-      {view === "mail" && !composerActive && layout === "classic" && (
-        <div className="flex min-h-0 min-w-0 flex-1">
+      {/* classic: 一覧(左)｜本文(右)・幅ドラッグ可変。作成タブが前面の時は
+          アンマウントせず CSS で隠すだけ＝一覧のスクロール位置・内部状態を保持し、
+          タブを戻しても受信箱が元に戻らない（composer は別レイヤで前面を受け持つ）。 */}
+      {view === "mail" && layout === "classic" && (
+        <div className={composerActive ? "hidden" : "flex min-h-0 min-w-0 flex-1"}>
           {emailListEl}
           <ResizeHandle onResize={resizeList} />
           {readerEl}
         </div>
       )}
-      {/* geek: 一覧(上・件名がずらり)｜本文(下)・高さドラッグ可変。 */}
-      {view === "mail" && !composerActive && layout === "geek" && (
-        <div ref={geekSplitRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {/* geek: 一覧(上・件名がずらり)｜本文(下)・高さドラッグ可変。作成中も隠すだけで保持。 */}
+      {view === "mail" && layout === "geek" && (
+        <div
+          ref={geekSplitRef}
+          className={
+            composerActive ? "hidden" : "flex min-h-0 min-w-0 flex-1 flex-col"
+          }
+        >
           {emailListEl}
           <ResizeHandle orientation="horizontal" onResize={resizeListHeight} />
           {readerEl}
