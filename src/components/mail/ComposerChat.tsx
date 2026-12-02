@@ -1,0 +1,227 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { Loader2, Copy, Check, Trash2, ArrowUp, MessageCircle } from "lucide-react";
+import type { Email } from "@/lib/types";
+import { useI18n } from "@/lib/i18n";
+import { cn } from "@/lib/utils";
+
+/**
+ * 返信コンポーザの「相談」モード。添削（本文を書き換える）とは別に、書き方の相談を
+ * その場でマルチターンで行う。「"承知しました" は英語で？」「この依頼を丁寧に断る
+ * 言い方は？」等。元メール＋書きかけの下書きを参考情報として渡すが、本文は一切
+ * 書き換えない（コピーして使う）。`/api/ai/ask` の assist モードを叩く。
+ *
+ * 下書きは getDraft() で送信時に都度取得する（最新の編集内容を参照するため）。
+ */
+
+type Turn = { role: "user" | "assistant"; content: string };
+
+export function ComposerChat({
+  contextMessages,
+  getDraft,
+  aiConfigured,
+}: {
+  contextMessages: Email[];
+  getDraft: () => string;
+  aiConfigured: boolean;
+}) {
+  const { t, locale } = useI18n();
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const [input, setInput] = useState("");
+  const [streaming, setStreaming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const composingRef = useRef(false);
+
+  // 新しいターンが増えたら最下部へ。
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
+  }, [turns]);
+
+  const send = async () => {
+    const q = input.trim();
+    if (!q || streaming) return;
+    setError(null);
+    setInput("");
+    // 直前までのやりとりを chat として渡し、新しい質問は question で送る。
+    const prior = turns;
+    setTurns((ts) => [...ts, { role: "user", content: q }, { role: "assistant", content: "" }]);
+    setStreaming(true);
+    try {
+      const res = await fetch("/api/ai/ask", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          mode: "assist",
+          messages: contextMessages,
+          draft: getDraft(),
+          question: q,
+          chat: prior,
+          locale,
+        }),
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        throw new Error(d.error ?? t("composer.chat.failed"));
+      }
+      const reader = res.body?.getReader();
+      const decoder = new TextDecoder();
+      let acc = "";
+      if (reader) {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          acc += decoder.decode(value, { stream: true });
+          setTurns((ts) => {
+            const next = [...ts];
+            next[next.length - 1] = { role: "assistant", content: acc };
+            return next;
+          });
+        }
+        acc += decoder.decode();
+        setTurns((ts) => {
+          const next = [...ts];
+          next[next.length - 1] = { role: "assistant", content: acc };
+          return next;
+        });
+      }
+      // 空応答なら空のアシスタント枠を取り除く。
+      if (!acc.trim()) {
+        setTurns((ts) => ts.slice(0, -1));
+        setError(t("composer.chat.failed"));
+      }
+    } catch (e) {
+      setTurns((ts) => ts.slice(0, -1)); // 失敗したアシスタント枠を外す
+      setError(e instanceof Error ? e.message : t("composer.chat.failed"));
+    } finally {
+      setStreaming(false);
+    }
+  };
+
+  const clear = () => {
+    if (streaming) return;
+    setTurns([]);
+    setError(null);
+  };
+
+  return (
+    <div className="flex h-full flex-col">
+      <div ref={scrollRef} className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+        <div className="flex items-start gap-1.5 rounded-xl bg-surface px-3 py-2.5 text-xs leading-relaxed text-fg-muted">
+          <MessageCircle className="mt-0.5 size-3.5 shrink-0 text-accent" />
+          <span>{t("composer.chat.hint")}</span>
+        </div>
+
+        {turns.length === 0 && (
+          <p className="px-1 text-xs leading-relaxed text-fg-subtle">
+            {t("composer.chat.empty")}
+          </p>
+        )}
+
+        {turns.map((turn, i) =>
+          turn.role === "user" ? (
+            <div key={i} className="flex justify-end">
+              <div className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-md bg-accent px-3 py-2 text-sm text-accent-fg">
+                {turn.content}
+              </div>
+            </div>
+          ) : (
+            <div key={i} className="flex flex-col gap-1">
+              <div className="max-w-[92%] rounded-2xl rounded-bl-md border border-border bg-surface px-3 py-2">
+                <div className="whitespace-pre-wrap text-sm leading-6 text-fg/90">
+                  {turn.content}
+                  {streaming && i === turns.length - 1 && (
+                    <span className="ml-0.5 inline-block h-4 w-1.5 animate-pulse bg-accent/60 align-text-bottom" />
+                  )}
+                </div>
+              </div>
+              {turn.content.trim() && !(streaming && i === turns.length - 1) && (
+                <CopyBtn text={turn.content} label={t("composer.chat.copy")} />
+              )}
+            </div>
+          ),
+        )}
+
+        {error && <p className="px-1 text-xs text-high">{error}</p>}
+      </div>
+
+      <div className="border-t border-border p-3">
+        {turns.length > 0 && (
+          <div className="mb-1.5 flex justify-end">
+            <button
+              onClick={clear}
+              disabled={streaming}
+              className="inline-flex items-center gap-1 text-[11px] text-fg-subtle transition-colors hover:text-fg disabled:opacity-50"
+            >
+              <Trash2 className="size-3" />
+              {t("composer.chat.clear")}
+            </button>
+          </div>
+        )}
+        <div className="flex items-end gap-2 rounded-xl border border-border bg-surface px-3 py-2 focus-within:border-accent">
+          <textarea
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onCompositionStart={() => (composingRef.current = true)}
+            onCompositionEnd={() => (composingRef.current = false)}
+            onKeyDown={(e) => {
+              // 日本語IMEの確定Enterで送信しないよう、⌘/Ctrl+Enter 送信に限定。
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !composingRef.current) {
+                e.preventDefault();
+                void send();
+              }
+            }}
+            rows={3}
+            placeholder={
+              aiConfigured
+                ? t("composer.chat.placeholder")
+                : t("composer.chat.disabled")
+            }
+            disabled={!aiConfigured || streaming}
+            className="max-h-48 min-h-[4.5rem] flex-1 resize-none bg-transparent text-sm outline-none placeholder:text-fg-subtle disabled:opacity-50"
+          />
+          <button
+            onClick={() => void send()}
+            disabled={!aiConfigured || streaming || !input.trim()}
+            title={t("composer.chat.send")}
+            className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent text-accent-fg transition-opacity disabled:opacity-40"
+          >
+            {streaming ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <ArrowUp className="size-4" />
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CopyBtn({ text, label }: { text: string; label: string }) {
+  const [done, setDone] = useState(false);
+  return (
+    <button
+      onClick={async () => {
+        try {
+          await navigator.clipboard.writeText(text);
+          setDone(true);
+          setTimeout(() => setDone(false), 1500);
+        } catch {
+          /* clipboard unavailable */
+        }
+      }}
+      className={cn(
+        "inline-flex w-fit items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-fg-subtle transition-colors hover:bg-surface-2 hover:text-fg",
+      )}
+    >
+      {done ? (
+        <Check className="size-3 text-emerald-600" />
+      ) : (
+        <Copy className="size-3" />
+      )}
+      {label}
+    </button>
+  );
+}

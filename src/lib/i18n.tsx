@@ -954,6 +954,18 @@ const ja: Dict = {
     "リッチ編集中は下の入力で全体に指示できます（例: もっと丁寧に）。提案を確認して「適用」で本文に反映されます。",
   "composer.railHintPlain":
     "本文を範囲選択して「ここをこうして」と指示するか、下の入力で全体に指示できます。提案は一箇所ずつ採用/却下できます。",
+  "composer.mode.edit": "添削",
+  "composer.mode.chat": "相談",
+  "composer.chat.hint":
+    "書き方の相談をマルチターンでできます（例「“承知しました” は英語で？」）。回答は本文に反映されません（コピーして使えます）。",
+  "composer.chat.empty":
+    "例：「この依頼を丁寧に断る言い方は？」「“引き続きよろしく” を英語で？」",
+  "composer.chat.placeholder": "相談を入力（⌘/Ctrl+Enter で送信）",
+  "composer.chat.disabled": "AI未設定のため相談は使えません（接続設定から）",
+  "composer.chat.send": "送信",
+  "composer.chat.clear": "会話をクリア",
+  "composer.chat.copy": "コピー",
+  "composer.chat.failed": "相談の生成に失敗しました",
   "composer.scopeRange": "範囲",
   "composer.noChangeShort": "変更なし",
   "composer.suggestionsMade.post": "件の提案を作成",
@@ -1979,6 +1991,18 @@ const en: Dict = {
     "While rich-editing, use the box below to instruct the whole draft (e.g. more polite). Review the suggestion and press Apply to update the body.",
   "composer.railHintPlain":
     "Select text and say how to change it, or instruct the whole draft in the box below. Accept or reject each suggestion individually.",
+  "composer.mode.edit": "Edit",
+  "composer.mode.chat": "Ask",
+  "composer.chat.hint":
+    "Multi-turn writing help (e.g. “How do I say this in English?”). Answers are never applied to the draft — copy what you need.",
+  "composer.chat.empty":
+    "e.g. “A polite way to decline this request?” / “How do I say ‘thanks in advance’ in English?”",
+  "composer.chat.placeholder": "Ask anything (⌘/Ctrl+Enter to send)",
+  "composer.chat.disabled": "AI isn’t set up, so Ask is unavailable (see Connection settings).",
+  "composer.chat.send": "Send",
+  "composer.chat.clear": "Clear chat",
+  "composer.chat.copy": "Copy",
+  "composer.chat.failed": "Couldn’t generate a reply.",
   "composer.scopeRange": "Range",
   "composer.noChangeShort": "No change",
   "composer.suggestionsMade.post": " suggestions",
@@ -3091,6 +3115,18 @@ const fr: Dict = {
     "En édition enrichie, utilisez le champ ci-dessous pour donner une instruction globale (ex. plus poli). Vérifiez la suggestion puis « Appliquer ».",
   "composer.railHintPlain":
     "Sélectionnez du texte et dites comment le modifier, ou donnez une instruction globale ci-dessous. Acceptez/rejetez chaque suggestion.",
+  "composer.mode.edit": "Révision",
+  "composer.mode.chat": "Assistant",
+  "composer.chat.hint":
+    "Aide à la rédaction en plusieurs échanges (ex. « Comment dire cela en anglais ? »). Les réponses ne modifient jamais le brouillon — copiez ce qu’il vous faut.",
+  "composer.chat.empty":
+    "ex. « Une façon polie de refuser cette demande ? » / « Comment dire “merci d’avance” en anglais ? »",
+  "composer.chat.placeholder": "Posez une question (⌘/Ctrl+Entrée pour envoyer)",
+  "composer.chat.disabled": "L’IA n’est pas configurée, l’assistant est indisponible (voir Connexion).",
+  "composer.chat.send": "Envoyer",
+  "composer.chat.clear": "Effacer la conversation",
+  "composer.chat.copy": "Copier",
+  "composer.chat.failed": "Échec de la génération.",
   "composer.scopeRange": "Sélection",
   "composer.noChangeShort": "Aucun changement",
   "composer.suggestionsMade.post": " suggestions",
@@ -4131,6 +4167,18 @@ const zh: Dict = {
     "富文本编辑时，请用下方输入框对整篇草稿下达指示（例如更礼貌）。复核建议后按「应用」更新正文。",
   "composer.railHintPlain":
     "选中文本并说明如何修改，或在下方输入框对整篇草稿下达指示。可逐条采纳或拒绝建议。",
+  "composer.mode.edit": "修改",
+  "composer.mode.chat": "咨询",
+  "composer.chat.hint":
+    "可多轮咨询写法（例如“这句话英语怎么说？”）。回答不会写入正文——复制需要的内容即可。",
+  "composer.chat.empty":
+    "例如：“如何礼貌地拒绝这个请求？”“‘请多关照’用英语怎么说？”",
+  "composer.chat.placeholder": "输入咨询（⌘/Ctrl+Enter 发送）",
+  "composer.chat.disabled": "AI 未设置，无法咨询（请在连接设置中配置）。",
+  "composer.chat.send": "发送",
+  "composer.chat.clear": "清空对话",
+  "composer.chat.copy": "复制",
+  "composer.chat.failed": "生成失败。",
   "composer.scopeRange": "范围",
   "composer.noChangeShort": "无更改",
   "composer.suggestionsMade.post": " 条建议",

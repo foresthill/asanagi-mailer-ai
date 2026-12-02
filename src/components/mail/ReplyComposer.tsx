@@ -39,6 +39,7 @@ import { DraftEditor, type DraftEditorHandle } from "./tiptap/DraftEditor";
 import { RichEditor, type RichEditorHandle } from "./tiptap/RichEditor";
 import { createImeEnterGuard, type ImeEnterGuard } from "./tiptap/imeEnter";
 import { RecipientFields, type RecipientValues } from "./RecipientFields";
+import { ComposerChat } from "./ComposerChat";
 import {
   composeTitle,
   formatAddressList,
@@ -200,6 +201,8 @@ export function ReplyComposer({
   const [history, setHistory] = useState<HistoryItem[]>([]);
   const [note, setNote] = useState<string | null>(null);
   const [selectionText, setSelectionText] = useState("");
+  // AIレール: 添削（本文を書き換える）/ 相談（本文は触らずマルチターンで相談）。
+  const [railMode, setRailMode] = useState<"edit" | "chat">("edit");
   const [attachments, setAttachments] = useState<OutgoingAttachment[]>(init.attachments ?? []);
   // True while a forward is pulling the original's attachment bytes.
   const [attaching, setAttaching] = useState(false);
@@ -217,6 +220,24 @@ export function ReplyComposer({
   const [richProposal, setRichProposal] = useState<string | null>(null);
   const richEditorRef = useRef<RichEditorHandle>(null);
   const editorRef = useRef<DraftEditorHandle>(null);
+
+  // 相談（ComposerChat）に渡す文脈: この会話（履歴＋元メール、id で重複排除）。
+  // new/forward では空のこともある（本文外の相談だけでも成立する）。
+  const chatContext = useMemo(() => {
+    const seen = new Set<string>();
+    const out = [];
+    for (const e of [...(init.history ?? []), ...(init.source ? [init.source] : [])]) {
+      if (!e || (e.id && seen.has(e.id))) continue;
+      if (e.id) seen.add(e.id);
+      out.push(e);
+    }
+    return out;
+  }, [init.history, init.source]);
+  // 相談の送信時に最新の下書き本文を取得する（添削と同じ投影ロジック）。
+  const getDraftText = () =>
+    richMode
+      ? (richEditorRef.current?.getText() ?? richText)
+      : (editorRef.current?.getText() ?? body);
   // AI指示入力の Enter 判定: IME 変換確定の Enter で送信しない（WKWebView は
   // isComposing=false で確定Enterが届くため自前追跡＋keyCode229も見る。imeEnter）。
   const instrImeRef = useRef<ImeEnterGuard | null>(null);
@@ -1676,9 +1697,27 @@ export function ReplyComposer({
             <Sparkles className="size-3.5" />
           </div>
           <span className="text-sm font-semibold">{t("composer.aiAssistant")}</span>
-          {!aiConfigured && <span className="ml-auto text-[10px] text-fg-subtle">{t("composer.basicMode")}</span>}
+          {!aiConfigured && <span className="text-[10px] text-fg-subtle">{t("composer.basicMode")}</span>}
+          {/* 添削 ⇄ 相談 の切り替え（相談は本文を触らないマルチターン） */}
+          <div className="ml-auto flex items-center gap-0.5 rounded-lg bg-surface p-0.5">
+            {(["edit", "chat"] as const).map((mode) => (
+              <button
+                key={mode}
+                onClick={() => setRailMode(mode)}
+                className={`rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+                  railMode === mode
+                    ? "bg-accent text-accent-fg"
+                    : "text-fg-muted hover:text-fg"
+                }`}
+              >
+                {t(mode === "edit" ? "composer.mode.edit" : "composer.mode.chat")}
+              </button>
+            ))}
+          </div>
         </div>
 
+        {railMode === "edit" ? (
+          <>
         <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
           {richMode && richProposal != null && (
             <div className="space-y-2 rounded-xl border border-accent/40 bg-accent-soft/40 p-3">
@@ -1917,6 +1956,14 @@ export function ReplyComposer({
             </button>
           </div>
         </div>
+          </>
+        ) : (
+          <ComposerChat
+            contextMessages={chatContext}
+            getDraft={getDraftText}
+            aiConfigured={aiConfigured}
+          />
+        )}
       </div>
       </div>
 
