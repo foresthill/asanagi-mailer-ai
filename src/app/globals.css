@@ -346,3 +346,18 @@ body {
   height: 0;
   pointer-events: none;
 }
+/* Theme-colored text selection in the compose editors. Replaces the OS default
+   (blue) so selecting reads in the active theme's accent. */
+.ProseMirror ::selection {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+/* Persistent selection highlight (plain draft editor). Painted as a ProseMirror
+   decoration so the selection stays VISIBLE after the editor blurs — e.g. while
+   the user types an instruction for the selected text in the input below the
+   editor (the native ::selection above is hidden once the element loses focus).
+   Same accent family as the live selection, so focused and blurred look alike.
+   See tiptap/persistentSelection.ts. */
+.ProseMirror .draft-sel {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  border-radius: 2px;
+}

@@ -777,6 +777,11 @@ export function ReplyComposer({
       const segs = buildSegments(body, revised);
       const changes = pendingCount(segs);
       setHistory((h) => [...h, { id: `t${h.length}`, instruction, scope, count: changes }]);
+      // The selection has now been acted on — drop its highlight and scope so the
+      // next instruction defaults to whole-draft (and the selection action bar
+      // hides). On the changes>0 path loadReview also clears it via setContent.
+      setSelectionText("");
+      editorRef.current?.clearSelection();
       if (changes === 0) {
         setNote(
           data.ai === false

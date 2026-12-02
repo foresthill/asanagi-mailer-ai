@@ -12,6 +12,7 @@ import type { JSONContent } from "@tiptap/core";
 import { Fragment, Slice, type Node as PMNode } from "@tiptap/pm/model";
 import type { Segment } from "@/lib/diff";
 import { SuggestionNode } from "./suggestionNode";
+import { PersistentSelection, persistentSelectionKey } from "./persistentSelection";
 import { handleLineNavKeyDown, handleTripleClickLine } from "./lineNav";
 import { createImeEnterGuard, type ImeEnterGuard } from "./imeEnter";
 import {
@@ -29,6 +30,8 @@ export interface DraftEditorHandle {
   resolveAll: (which: "before" | "after") => void;
   /** Sync the parent (body/pending) immediately, cancelling the debounce. */
   flush: () => void;
+  /** Drop the persistent selection highlight (after an instruction is applied). */
+  clearSelection: () => void;
 }
 
 // タイピング中の親同期は debounce。この間隔でまとめて反映する。
@@ -84,6 +87,7 @@ export const DraftEditor = forwardRef<
       LineBreak,
       History,
       SuggestionNode,
+      PersistentSelection,
       Placeholder.configure({
         placeholder: placeholder ?? "ここに本文を入力…",
       }),
@@ -188,6 +192,12 @@ export const DraftEditor = forwardRef<
   useImperativeHandle(ref, () => ({
     getText: () => (editor ? serializeDoc(editor.getJSON()) : ""),
     flush: flushEmit,
+    clearSelection: () => {
+      if (!editor) return;
+      editor.view.dispatch(
+        editor.state.tr.setMeta(persistentSelectionKey, "clear"),
+      );
+    },
     setText: (text: string) => {
       if (!editor) return;
       editor.commands.setContent(docFromText(text));
