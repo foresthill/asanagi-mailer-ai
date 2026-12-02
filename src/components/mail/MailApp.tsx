@@ -2478,7 +2478,7 @@ export function MailApp({
       threadId: d.threadId,
       draftId: d.id,
       attachments: d.attachments,
-      html: d.html,
+      htmlSend: d.htmlSend,
     });
   };
 

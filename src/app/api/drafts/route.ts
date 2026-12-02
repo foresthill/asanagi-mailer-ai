@@ -26,10 +26,12 @@ export async function POST(req: Request) {
     bcc: body.bcc,
     subject: body.subject ?? "",
     body: body.body ?? "",
-    // Preserve the rich-HTML alternative and attachments — the composer sends
-    // them (outgoing()) and restores them on reopen (openDraft), so dropping
-    // them here silently loses attachments/formatting from saved drafts.
-    html: body.html,
+    // Do NOT persist the built `html`: for replies it embeds the quoted original
+    // (inline base64 images included) and can reach 10MB+ per draft, bloating
+    // drafts.json. It is rebuilt from body+quote at send time; a draft only
+    // needs the htmlSend flag to restore the toggle on reopen. Attachments are
+    // authored content, so they are kept.
+    htmlSend: body.htmlSend,
     attachments: body.attachments,
     inReplyTo: body.inReplyTo,
     threadId: body.threadId,

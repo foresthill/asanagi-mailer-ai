@@ -32,8 +32,12 @@ export interface ComposeInit {
   draftId?: string;
   /** Attachments restored when reopening a saved draft. */
   attachments?: OutgoingAttachment[];
-  /** Set when a reopened draft was composed in HTML mode (defaults the toggle). */
-  html?: string;
+  /**
+   * Whether the reopened draft had HTML送信 on — defaults the toggle. A boolean,
+   * not the built HTML: drafts no longer persist the (potentially 10MB+) html,
+   * which is rebuilt from body+quote at send time. See SavedDraft.htmlSend.
+   */
+  htmlSend?: boolean;
 }
 
 const KIND_LABEL: Record<ComposeKind, string> = {
