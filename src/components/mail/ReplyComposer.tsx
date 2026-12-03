@@ -158,7 +158,7 @@ export function ReplyComposer({
   const [recipients, setRecipients] = useState<RecipientValues>({
     to: formatAddressList(init.to),
     cc: formatAddressList(init.cc),
-    bcc: "",
+    bcc: formatAddressList(init.bcc ?? []),
   });
   const [initialDraft, setInitialDraft] = useState<string | null>(null);
   const [body, setBody] = useState("");

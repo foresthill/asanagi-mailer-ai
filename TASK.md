@@ -3,7 +3,7 @@
 作業中に挙がった改善・不具合を積む場所。完了したら `[x]` にして PR 番号を添える。
 設計の正は `docs/`、合意は `AGENTS.md`。ここは「次に何をやるか」の優先順位つきメモ。
 
-更新: 2026-12-03（v0.5.55 配布: #491 パネル内相談＋#492 受信箱保持。判定モデルを qwen2.5:7b に修正）
+更新: 2026-12-03（v0.5.55 配布: #491 パネル内相談＋#492 受信箱保持。判定モデルを qwen2.5:7b に修正。Bcc 下書き再開消失バグ修正。D1=本文リンクが開かない件として定義）
 
 ---
 
@@ -49,7 +49,12 @@
 
 ## P2 — 要確認・調査
 
-- [ ] **D1. 「クリックの制御」**: 何を指すか要確認（本文リンクのクリック／カーソル位置決め／WKWebViewのクリック挙動 等）。**今セッションでは未着手**。定義を聞いてから。
+- [ ] **D1. 本文リンクが開かない（＝「クリックの制御」の正体）** ※2026-12-03 定義確定・ユーザーは後回し可と明言
+  - 症状: メール本文（HTML/テキスト）内のリンク（例: 「書類を確認する」等）をクリックしても**何も開かない**。
+  - 要望: **外部ブラウザで開く**のが第一希望。内部（アプリ内）ブラウザで開くのでも可。
+  - 推定原因（未検証・要調査）: Tauri WebView 内で `<a href>` の既定ナビゲーションが抑止されている／`target=_blank` が no-op。Shopify 版の `window.open` 禁止とは別物（こちらは Tauri デスクトップ）。
+  - 実装方針メモ: 本文リンクのクリックを横取りし、Tauri の `shell.open`（OS 既定ブラウザ）へ渡す。capability に `shell:allow-open` ＋ 許可スコープが必要。`HtmlMailView.tsx` / `QuotedText.tsx` / `EmailReader.tsx` のリンク描画箇所でハンドラ付与。外部 URL のみ（mailto 等は別扱い）。
+  - 優先度: 後回し可（実装にやや時間がかかるため TODO 化）。
 
 ---
 
@@ -61,9 +66,13 @@
 - [ ] v0.5.44 の mac メニュー日本語化を実機確認。
 - [ ] **MCP の返信機能（現状と不足）**。`mcp/asanagi-mcp.mjs` のツールは9個（search_mail/list_recent/get_thread/check_received/get_email/list_projects/create_draft/list_todos/create_todo）。
   - ✅ **返信（スレッド継承）はできる**: `create_draft` に `reply_to_id` を渡すと差出人・件名(Re:)・`threadId`/`inReplyTo` を引き継いだ**返信下書き**を作る（送信はせず drafts.json に保存 → アプリから手動送信。local-first の歯止め）。
-  - ❌ **全員に返信(reply-all)のワンコマンドは無い**: `reply_to_id` の自動宛先は差出人のみ。元メールの Cc 全員は自動で拾わない（`to`/`cc` を明示すれば相当の下書きは作れる）。→ `reply_all` 相当（元 to/cc から自分を除いて宛先生成）を検討。
-  - ❌ **添付ファイル非対応**: `create_draft` の入力は body/reply_to_id/to/cc/subject/account のみ。添付を渡すフィールドも、元メール添付の引き継ぎも、download/add 添付ツールも無い。→ 添付対応は要設計（ファイルパス受け渡し or 元メール添付の参照継承）。
-  - 設計判断: MCP からの直接「送信」ツールは現状あえて無い（人間が最終送信）。この方針を維持するか要確認。
+  - ✅ **全員に返信(reply-all)実装済 (#495・MCP v0.1.5)**: `create_draft(reply_all=true, reply_to_id=…)` で差出人→To、元 To/Cc→Cc、自分のアドレス（`.data/email-settings.json` の gmail/imap）を除外して宛先生成。重複は大小無視で排除。**送信はせず下書きまで**（宛先確認を促す note 付き）。
+  - ❌ **添付ファイル非対応**: `create_draft` の入力は body/reply_to_id/reply_all/to/cc/subject/account のみ。添付を渡すフィールドも、元メール添付の引き継ぎも、download/add 添付ツールも無い。→ 添付対応は要設計（ファイルパス受け渡し or 元メール添付の参照継承）。
+- [ ] **MCP 送信ロック解除オプション（本体側で保有・既定OFF）** ※ユーザー要望 2026-12-03
+  - 現状: MCP には「送信」ツールが**あえて無い**（人間が最終送信する local-first の歯止め）。これは維持が基本方針。
+  - 将来やりたくなった時の設計: 「送信できる／できない」のスイッチを **MCP の引数ではなく本体（アプリ）側の設定**として持つ（＝キルスイッチは人間が握る）。既定 **OFF＝下書きまで**（＝safety ON で送れない）。明示的に ON にした時だけ、MCP の送信系ツールが有効になる。
+  - 実装の勘所（未着手・メモ）: アプリの設定（`.data` 内）に `mcpAllowSend: false` 相当のフラグを置き、MCP 起動時／ツール呼び出し時にそれを読んでゲートする。フラグ OFF なら送信ツールは呼ばれても拒否（下書き退避）。本体 UI に ON/OFF トグル（赤文字・既定OFF・「MCP が実送信できるようになります」警告つき）。
+  - 判断保留: そもそも「送信まで MCP に載せるか」は要再確認。載せる場合も上記ゲート必須。
 
 ## 進行中 / 完了（直近）
 
@@ -76,6 +85,8 @@
 - [x] **#492** C-tab1 作成タブ往復の受信箱保持 — マージ済。
 - [x] **#493** v0.5.55 版上げ（#491/#492 同梱）— マージ済 → `app-v0.5.55` タグ → **desktop ビルド成功・配布物 Releases 公開済**。
 - [x] **判定モデル修正**（PRなし・`.data/ai-settings.json`）: `judgmentModel` が在庫なしの `qwen3:4b` だったため `qwen2.5:7b` に変更（11435 在庫確認済み）。メイン下書きモデルは `qwen2.5:14b` のまま。
+- [x] **Bcc が下書き再開で消える不具合 — 修正（feat/20261203-draft-bcc-restore）**: 保存時は Bcc も `drafts.json` に入る（実機ラウンドトリップで確認）が、再開経路 `openDraft`（MailApp.tsx）が `bcc` を渡さず `ComposeInit` にも `bcc` フィールドが無く、recipients 初期値が常に `bcc:""` のため再開で Bcc が欠落＋次の autosave で実データまで上書き消去されていた。修正: `ComposeInit.bcc?` 追加／`openDraft` で `bcc: d.bcc ?? []`／recipients 初期化を `formatAddressList(init.bcc ?? [])`。tsc=0・eslint 新規警告0・実機(:3100)で再開時の Bcc 復元を確認。Cc は従来どおり復元され問題なし。
+- [x] **MCP 向き先修正（PRなし・`~/.claude.json`）**: asanagi MCP の `env.ASANAGI_DATA_DIR` 未設定だと既定でリポジトリ `.data`（開発用・IMAP同期が11-20停止）を読むため、`check_received` 等が実際のデスクトップ版受信箱と食い違っていた。`ASANAGI_DATA_DIR=~/Library/Application Support/com.foresthill.asanagi` を設定（反映は MCP 再接続後）。
 
 ## 次の候補（順不同・ユーザー確認待ち）
 
