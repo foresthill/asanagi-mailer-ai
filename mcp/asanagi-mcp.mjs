@@ -132,7 +132,42 @@ function parseAddr(s) {
   return { email: String(s).trim() };
 }
 
-const server = new McpServer({ name: "asanagi", version: "0.1.4" });
+/** Parse a stored to_json/cc_json column -> [{ name?, email }] (drop entries w/o email). */
+function parseAddrList(json) {
+  if (!json) return [];
+  try {
+    const arr = JSON.parse(json);
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .map((a) =>
+        typeof a === "string"
+          ? parseAddr(a)
+          : { name: a?.name || undefined, email: String(a?.email || "").trim() },
+      )
+      .filter((a) => a.email);
+  } catch {
+    return [];
+  }
+}
+
+/** Our own account addresses (lowercased), so reply-all never writes to ourselves.
+ *  Reads email-settings.json (gmail.address / imap.user). Best-effort: on any
+ *  failure returns an empty set (we just won't exclude self). */
+async function ownAddresses() {
+  const set = new Set();
+  try {
+    const s = JSON.parse(await readFile(path.join(dataDir(), "email-settings.json"), "utf8"));
+    for (const k of ["gmail", "imap"]) {
+      const addr = s?.[k]?.address || s?.[k]?.user;
+      if (addr) set.add(String(addr).trim().toLowerCase());
+    }
+  } catch {
+    /* best-effort */
+  }
+  return set;
+}
+
+const server = new McpServer({ name: "asanagi", version: "0.1.5" });
 
 server.registerTool(
   "search_mail",
@@ -263,22 +298,29 @@ server.registerTool(
     description:
       "返信・新規メールの下書きを作成する（送信はしない・端末内の下書きに保存のみ）。" +
       "reply_to_id を渡すと、その相手・件名(Re:)・スレッドを引き継いで返信下書きにする。" +
-      "作成後は Asanagi アプリの下書きから内容を確認・編集して手動で送信する。",
+      "reply_all=true で全員に返信（元メールの差出人を To、元の To/Cc を Cc に。自分のアドレスは自動除外）。" +
+      "いずれも送信はせず下書き保存のみ。作成後は Asanagi アプリの下書きから確認・編集して手動で送信する。",
     inputSchema: {
       body: z.string().describe("本文（プレーンテキスト）"),
       reply_to_id: z.string().optional().describe("返信元の email id (account/xxx)。相手・件名・スレッドを引き継ぐ"),
-      to: z.array(z.string()).optional().describe("宛先。'Name <a@b>' か 'a@b'。reply_to_id 指定時は省略可"),
-      cc: z.array(z.string()).optional().describe("Cc。'Name <a@b>' か 'a@b'"),
+      reply_all: z.boolean().optional().describe("true で全員に返信。元メールの差出人を To、元の To/Cc を Cc に展開し、自分のアドレスは除外。reply_to_id 必須・既定 false。送信はせず下書き保存のみ"),
+      to: z.array(z.string()).optional().describe("宛先。'Name <a@b>' か 'a@b'。reply_to_id 指定時は省略可（指定すると自動展開より優先）"),
+      cc: z.array(z.string()).optional().describe("Cc。'Name <a@b>' か 'a@b'（指定すると reply_all の自動展開より優先）"),
       subject: z.string().optional().describe("件名。reply_to_id 指定時は省略で自動 Re:"),
       account: z.string().optional().describe("送信元アカウント。省略時は返信元 or 既定"),
     },
   },
-  async ({ body, reply_to_id, to, cc, subject, account }) => {
+  async ({ body, reply_to_id, reply_all, to, cc, subject, account }) => {
     let toAddrs = (to ?? []).map(parseAddr);
+    let ccAddrs = (cc ?? []).map(parseAddr);
     let subj = subject ?? "";
     let account_ = account;
     let threadId;
     let inReplyTo;
+
+    if (reply_all && !reply_to_id) {
+      return ok({ error: "reply_all には reply_to_id が必要です（元メールが無いと全員を割り出せません）。" });
+    }
 
     if (reply_to_id) {
       const { account: a, raw } = splitId(reply_to_id);
@@ -286,10 +328,27 @@ server.registerTool(
         ? db().prepare("SELECT * FROM messages WHERE account = ? AND id = ?").get(a, raw)
         : db().prepare("SELECT * FROM messages WHERE id = ? LIMIT 1").get(raw);
       if (!src) return ok({ error: "返信元が見つかりませんでした（キャッシュ内に無い可能性）" });
-      // Reply to the sender of the source message.
-      if (!toAddrs.length && src.from_email) {
-        toAddrs = [{ name: src.from_name || undefined, email: src.from_email }];
+
+      const sender = src.from_email
+        ? { name: src.from_name || undefined, email: src.from_email }
+        : null;
+
+      // Sender → To (unless the caller already gave an explicit `to`).
+      if (!toAddrs.length && sender) toAddrs = [sender];
+
+      if (reply_all && !ccAddrs.length) {
+        // Everyone else (original To + Cc) → Cc, minus ourselves and anyone already in To.
+        const mine = await ownAddresses();
+        const seen = new Set(mine);
+        for (const addr of toAddrs) seen.add(addr.email.toLowerCase());
+        ccAddrs = [...parseAddrList(src.to_json), ...parseAddrList(src.cc_json)].filter((addr) => {
+          const e = addr.email.toLowerCase();
+          if (!e || seen.has(e)) return false;
+          seen.add(e); // dedupe across the two lists
+          return true;
+        });
       }
+
       if (!subj) {
         const base = String(src.subject ?? "").replace(/^\s*(re:\s*)+/i, "").trim();
         subj = `Re: ${base}`;
@@ -306,7 +365,7 @@ server.registerTool(
     const draft = {
       id: randomUUID(),
       to: toAddrs,
-      ...(cc && cc.length ? { cc: cc.map(parseAddr) } : {}),
+      ...(ccAddrs.length ? { cc: ccAddrs } : {}),
       subject: subj,
       body,
       ...(threadId ? { threadId } : {}),
@@ -329,7 +388,9 @@ server.registerTool(
 
     return ok({
       created: true,
-      note: "下書きに保存しました（未送信）。Asanagi アプリの下書きから確認・編集して送信してください。",
+      note:
+        "下書きに保存しました（未送信）。Asanagi アプリの下書きから確認・編集して送信してください。" +
+        (reply_all ? " 全員に返信（To=差出人 / Cc=元の To・Cc から自分を除いた全員）の宛先を入れてあります。送信前に宛先を必ず確認してください。" : ""),
       draft: {
         id: draft.id,
         to: draft.to,
@@ -337,6 +398,7 @@ server.registerTool(
         subject: draft.subject,
         account: draft.account,
         isReply: !!reply_to_id,
+        isReplyAll: !!(reply_to_id && reply_all),
       },
     });
   },

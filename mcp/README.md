@@ -18,7 +18,7 @@ Asanagi のローカルキャッシュ（`.data/asanagi.db`）と プロジェ�
 | `check_received(from?, subject?, sinceDays?)` | 届いているか確認（件数＋最新） |
 | `get_email(id)` | 1通の本文全文 |
 | `list_projects()` | プロジェクト・ハブ（進捗・次アクション） |
-| `create_draft(body, reply_to_id?, to?, cc?, subject?, account?)` | 返信/新規の**下書き**を作成（送信しない・`.data/drafts.json` に保存） |
+| `create_draft(body, reply_to_id?, reply_all?, to?, cc?, subject?, account?)` | 返信/新規の**下書き**を作成（送信しない・`.data/drafts.json` に保存）。`reply_all=true` で全員に返信（差出人→To、元の To/Cc→Cc、自分は除外）。送信前に宛先確認 |
 
 ## セットアップ
 
