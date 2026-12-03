@@ -2471,6 +2471,7 @@ export function MailApp({
       mode: "plain",
       to: d.to ?? [],
       cc: d.cc ?? [],
+      bcc: d.bcc ?? [],
       subject: d.subject,
       body: d.body,
       account: d.account,

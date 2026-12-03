@@ -16,6 +16,8 @@ export interface ComposeInit {
   account?: string;
   to: EmailAddress[];
   cc: EmailAddress[];
+  /** Restored when reopening a saved draft (openDraft). Replies/forward start empty. */
+  bcc?: EmailAddress[];
   subject: string;
   /** Initial body for plain modes ("ai" fetches a draft instead). */
   body: string;
@@ -315,8 +317,8 @@ export function looksLikeAddressList(input: string): boolean {
  * prefilled draft tab. Per RFC 6068 "+" is a literal plus (not a space), so each
  * field is decoded with decodeURIComponent (NOT URLSearchParams, which maps
  * "+"→space and would corrupt addresses like `a+b@x.com`). Returns null when the
- * input is not a mailto URL. Note: `bcc` is parsed-away (ComposeInit has no bcc
- * field for a live tab); the common "open in email" links don't set it.
+ * input is not a mailto URL. Note: `bcc` is not parsed from mailto (the common
+ * "open in email" links don't set it); saved drafts restore bcc via openDraft.
  */
 export function composeInitFromMailto(input: string): ComposeInit | null {
   const raw = (input ?? "").trim();
