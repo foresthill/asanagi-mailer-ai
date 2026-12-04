@@ -33,6 +33,11 @@
   - 修正: (1) サーバ＝usage ログを **fire-and-forget**（`void result.usage.then(log).catch()`）にして close を塞がない（reply/compose 両方）。(2) クライアント＝`done:true` 行を受けた瞬間に無進捗タイマを止めて読み取りループを break（クローズ待ちしない・`runAiDraft`/`composeFromBrief` 両方）。
   - 検証: tsc=0 / eslint=0。⚠️ 実機での「永久回転解消」は**新ビルドが要る**（現行配布 v0.5.55 には #497 すら無い）。
   - ⚠️ **配布が要**: #497＋A4-2 を実機に届けるには v0.5.56 の版上げ＋desktop ビルドが必要（ユーザー確認後）。
+- [ ] **A5. 打鍵もたつきの残因＝メモリ常駐量：一覧APIから巨大HTMLを外す (fix/20261204-list-drop-html・PR)** ※2026-12-04
+  - 切り分け済: (1)エディタ内部は最適化済（`DraftEditor` `shouldRerenderOnTransaction:false`＋150ms debounce＋単一段落）。(2)再レンダ経路も除外（`ReplyComposer` は打鍵stateを `MailApp` へ上げない＝打鍵で300件リストは再レンダされない）。(3)残る有力機序は **WKWebView 単一スレッドの GC ポーズ／メモリ圧**（「数秒固まる」は定常ジャンクでなくブロッキングポーズと整合）。
+  - 事実: デスクトップDBの `html` 列は全体 58MB（最大1件5.9MB）。一覧(`/api/emails` 最大300件)は html を**使わない**のに毎回返しクライアント状態に常駐していた（`MailApp` は `email.html` を読まない＝`.html`参照は `htmlSend` のみ）。
+  - 修正: `/api/emails` の全返却経路が通る `tag()`(route.ts:30) で `html:undefined`。body はcache-first即時描画・検索に要るので残す。reader は `/api/emails/[id]` 全取得・thread は別フェッチなので無影響。
+  - 検証: tsc=0 / eslint=0。⚠️ 打鍵もたつき改善＝実機未検証（GCポーズ因果は推論。ユーザーは「メモリ不足警告は気にしない」＝警告自体は許容、改善になるなら可）。要・新ビルド。
 
 ### B. 選択 → 指示（添削）の UX
 
