@@ -57,6 +57,14 @@
   - 実装: `MailApp` に `readerLoading` フラグ、`selectEmail` 開始でON・完了でOFF（supersede は token で無視）。`EmailReader` 上端に不定長バー（`globals.css @keyframes reader-indeterminate`、aria-label `reader.loading`「本文を更新中…」4ロケール）。旧本文は保持したまま差し替え。実機(:3100)でバー出現→消滅を監視で確認。
   - 残: 「**本当に更新されない**ケース」（anchorId 解決失敗・エラー時の挙動）は未調査。再現したら別途。
 
+- [ ] **C-dup. 同一メール（同一 Message-ID）が一覧に重複表示される（「3通も送った？」の正体）** ※2026-12-04 ユーザー報告・実データ確認済
+  - 症状: 「御礼」スレッドが ⌄3 で同一内容が3行。ユーザー「本当に3通も送ってる？バグ？」。
+  - 実データ（デスクトップ版DB直読み・read-only）: **実体は1通**。3行とも同じ `message_id`（`<E702…@igrek.biz>`・同一本文 body_len=165・受信メール）。ローカルは別IDで3重キャッシュ: `imap/INBOX:3364`＋`imap/INBOX:3365`（同INBOXに別UID）＋`imap/INBOX.Archive:791`（アーカイブ側）。→ **送信事故ではない／朝凪が送ったものでもない**（received）。
+  - 規模: 同一 message_id の重複グループ **211**・重複行 **464**・余剰 **253行／全1060行**（≈24%）。IMAP 内訳 INBOX 489＋INBOX.Archive 301＋Sent 182＋pending 82。アーカイブ済みが INBOX と INBOX.Archive の両方に別ID(=mailbox:uid)で残るのが主因＋INBOX内に同一UID違いも散見。
+  - 原因（特定）: ローカルキャッシュのキーが `(account, id=mailbox:uid)`。同一サーバーメッセージが複数メールボックス（INBOX / INBOX.Archive）・複数UIDに現れると別行として保存され、一覧・スレッド数が `message_id` で畳まれない。`lib/db.ts`（messages PK=(account,id)）／一覧・スレッド集計（`threadCounts`/`cachedThread` 周辺）。
+  - 修正方針（未着手・要・方式決め）: 第一手は **読み取り側で message_id 重複排除**（1件に畳む・状態は inbox > archived を優先、fetched_at 新しい方など）。根治は **IMAP 同期側**で Archive を別メッセージ扱いしない（Gmailの All Mail/ラベル相当）。DB 行の既存重複クリーンアップも別途。※一覧件数/スレッド数に影響するため慎重検証。実装前に方式をユーザーと確認。
+  - 優先度: 中（不安の元＝「送った？」の誤解を生む）。#499（止まらない）とは別PR。
+
 ---
 
 ## P1 — AIアシスタント強化（順: D → A → C、ユーザー決定済）
