@@ -464,6 +464,7 @@ export function ReplyComposer({
       const decoder = new TextDecoder();
       let buf = "";
       let failed = false;
+      let completed = false; // done:true を受け取った＝生成完了
       const handleLine = (line: string) => {
         const s = line.trim();
         if (!s) return;
@@ -489,6 +490,16 @@ export function ReplyComposer({
         got = true;
         armIdle(AI_DRAFT_IDLE_TIMEOUT_MS); // 進捗あり＝ストール検知タイマを張り直す
         applySnap(o);
+        if (o.done) {
+          // 完了シグナル。これ以上の進捗は無いので無進捗タイマを止め、ストリームの
+          // クローズを待たずに読み取りを終える（サーバが usage 集計等で close を
+          // 遅らせても「本文完成なのにスピナーが回り続ける」のを防ぐ）。
+          completed = true;
+          if (idleTimer) {
+            clearTimeout(idleTimer);
+            idleTimer = null;
+          }
+        }
         // AIの本文（引用前）を控え、送信時に実送信との差分を学習する。
         if (o.done && o.ai && !isForward && o.body) aiBaselineRef.current = o.body;
       };
@@ -501,8 +512,9 @@ export function ReplyComposer({
           const lines = buf.split("\n");
           buf = lines.pop() ?? ""; // 末尾の未完行は次回へ
           for (const ln of lines) handleLine(ln);
+          if (completed) break; // done 到着＝クローズ待ちせず即終了
         }
-        if (buf) handleLine(buf); // 最終行
+        if (!completed && buf) handleLine(buf); // 最終行（close 前に done 未達のとき）
       }
       if (!mountedRef.current) return;
       if (!got) {
@@ -620,6 +632,7 @@ export function ReplyComposer({
       const decoder = new TextDecoder();
       let buf = "";
       let failed = false;
+      let completed = false; // done:true を受け取った＝生成完了
       const handleLine = (line: string) => {
         const s = line.trim();
         if (!s) return;
@@ -640,6 +653,14 @@ export function ReplyComposer({
         armIdle(AI_DRAFT_IDLE_TIMEOUT_MS); // 進捗あり＝ストール検知タイマを張り直す
         if (o.subject) setSubject(o.subject); // 新規は件名も採用（Re: 無し）
         setInitialDraft(o.body ?? "");
+        if (o.done) {
+          // 完了シグナル。クローズ待ちせず即終了（runAiDraft と同じ・永久スピナー対策）。
+          completed = true;
+          if (idleTimer) {
+            clearTimeout(idleTimer);
+            idleTimer = null;
+          }
+        }
       };
       if (reader) {
         for (;;) {
@@ -650,8 +671,9 @@ export function ReplyComposer({
           const lines = buf.split("\n");
           buf = lines.pop() ?? "";
           for (const ln of lines) handleLine(ln);
+          if (completed) break; // done 到着＝クローズ待ちせず即終了
         }
-        if (buf) handleLine(buf);
+        if (!completed && buf) handleLine(buf);
       }
       if (mountedRef.current && (failed || !got)) {
         setNote(t("composer.toast.genFailed"));

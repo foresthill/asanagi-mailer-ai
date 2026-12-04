@@ -208,14 +208,24 @@ export async function POST(req: Request) {
           // クライアント側で署名のさらに下に付く。
           const finalBody = signature ? `${body.trimEnd()}\n\n${signature}` : body;
           send({ body: finalBody, done: true, ai: true });
-          const usage = await result.usage;
-          logAiUsage("reply", cfg.model, usage?.inputTokens, usage?.outputTokens, {
-            prompt: logged,
-            response: JSON.stringify({ body }, null, 2),
-            maskAudit: cfg.piiMask
-              ? auditOutgoing("reply", masker, logged)
-              : undefined,
-          });
+          // 使用量ログは close を塞がない（fire-and-forget）。弱/オンプレモデルで
+          // result.usage が返らずハングすると、await のままでは finally が走らず
+          // controller.close() されない → クライアントの reader.read() が永久待ちに
+          // なり「本文は完成しているのにスピナーが回り続ける」事故になる。done:true は
+          // 既に送っているので、使用量はバックグラウンドで集計してログへ。
+          void result.usage
+            .then((usage) =>
+              logAiUsage("reply", cfg.model, usage?.inputTokens, usage?.outputTokens, {
+                prompt: logged,
+                response: JSON.stringify({ body }, null, 2),
+                maskAudit: cfg.piiMask
+                  ? auditOutgoing("reply", masker, logged)
+                  : undefined,
+              }),
+            )
+            .catch(() => {
+              /* usage が取れない弱モデルでもログ欠落で済ませる（本線は止めない） */
+            });
         } catch (e) {
           // クライアント切断後は enqueue が失敗する（送る相手がいない）。中止由来の
           // AbortError も含め、ここで握りつぶしてストリームを静かに閉じる。

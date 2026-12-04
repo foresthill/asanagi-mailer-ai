@@ -140,12 +140,20 @@ export async function POST(req: Request) {
           // 署名はコードで確定的に付与（AIには書かせていない・連絡先も渡していない）。
           const finalBody = signature ? `${body.trimEnd()}\n\n${signature}` : body;
           send({ subject, body: finalBody, done: true, ai: true });
-          const usage = await result.usage;
-          logAiUsage("compose", cfg.model, usage?.inputTokens, usage?.outputTokens, {
-            prompt: logged,
-            response: JSON.stringify({ subject, body }, null, 2),
-            maskAudit: cfg.piiMask ? auditOutgoing("compose", masker, logged) : undefined,
-          });
+          // 使用量ログは close を塞がない（fire-and-forget）。reply 側と同じく、弱/
+          // オンプレモデルで result.usage が返らずハングすると finally が走らず
+          // ストリームが閉じない → クライアントが本文完成後も永久待ちになる。
+          void result.usage
+            .then((usage) =>
+              logAiUsage("compose", cfg.model, usage?.inputTokens, usage?.outputTokens, {
+                prompt: logged,
+                response: JSON.stringify({ subject, body }, null, 2),
+                maskAudit: cfg.piiMask ? auditOutgoing("compose", masker, logged) : undefined,
+              }),
+            )
+            .catch(() => {
+              /* usage が取れない弱モデルでもログ欠落で済ませる（本線は止めない） */
+            });
         } catch (e) {
           // クライアント切断後は enqueue が失敗する（送る相手がいない）。中止由来の
           // AbortError も含め、ここで握りつぶしてストリームを静かに閉じる。
