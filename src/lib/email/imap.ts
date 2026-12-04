@@ -140,6 +140,56 @@ export function firstReference(refs?: string[] | string | null): string | undefi
   return normId(m ? m[0] : s.split(/[\s>]+/)[0]);
 }
 
+/**
+ * How many leading bytes of each message the list fetch pulls. The list only
+ * needs a snippet + the attachment flag — NOT the whole message. Fetching full
+ * `source` (inline base64 images + attachments) for the newest 50 took 20–50s+
+ * on shared IMAP hosts (Lolipop), tripping the socket/connection → "Command
+ * failed" → the inbox silently froze on the stale cache. The head is enough for
+ * the headers + the leading text part (snippet decodes fine, incl. ISO-2022-JP);
+ * full body/attachments still load lazily on open via get(). ~2.5s / 50, measured.
+ */
+const LIST_SOURCE_BYTES = 64 * 1024;
+
+/** A node of imapflow's BODYSTRUCTURE tree (only the fields we inspect). */
+interface BodyStructureNode {
+  type?: string;
+  disposition?: string;
+  parameters?: Record<string, string>;
+  dispositionParameters?: Record<string, string>;
+  childNodes?: BodyStructureNode[];
+}
+
+/**
+ * Does this BODYSTRUCTURE tree contain a real (non-inline) attachment? Used for
+ * the list's attachment flag, because the lean list fetch truncates `source`, so
+ * parseMime can no longer see trailing attachment parts. Mirrors the parseMime
+ * filter: a part counts when it is marked `attachment`, or carries a filename and
+ * is not text/*, not a calendar invite, and not an inline image.
+ */
+function hasAttachments(node?: BodyStructureNode): boolean {
+  if (!node) return false;
+  const type = (node.type ?? "").toLowerCase();
+  const disp = (node.disposition ?? "").toLowerCase();
+  const filename =
+    node.dispositionParameters?.filename ??
+    node.dispositionParameters?.name ??
+    node.parameters?.name;
+  if (disp === "attachment") return true;
+  if (
+    filename &&
+    !type.startsWith("text/") &&
+    type !== "text/calendar" &&
+    !(type.startsWith("image/") && disp === "inline")
+  ) {
+    return true;
+  }
+  for (const child of node.childNodes ?? []) {
+    if (hasAttachments(child)) return true;
+  }
+  return false;
+}
+
 export class ImapProvider implements EmailProvider {
   readonly name = "imap";
   /** Configured names — used as fallbacks; the server's reality wins. */
@@ -249,7 +299,8 @@ export class ImapProvider implements EmailProvider {
           envelope: true,
           flags: true,
           bodyStructure: true,
-          source: true,
+          // Head only — see LIST_SOURCE_BYTES. Full body/attachments load on open.
+          source: { start: 0, maxLength: LIST_SOURCE_BYTES },
         })) {
           // Guard: a phantom/partial fetch row without a UID would become the
           // bogus id "INBOX:undefined" (empty from/subject) and flash in the
@@ -307,7 +358,12 @@ export class ImapProvider implements EmailProvider {
       messageId: env.messageId,
       invite: invite ?? (joinUrl ? { joinUrl } : undefined),
       attachments,
-      hasAttachment: (attachments?.length ?? 0) > 0,
+      // Prefer BODYSTRUCTURE (present on the lean list fetch, whose truncated
+      // source hides trailing attachment parts). get() fetches full source with
+      // no bodyStructure → fall back to the parsed attachments there.
+      hasAttachment: msg.bodyStructure
+        ? hasAttachments(msg.bodyStructure)
+        : (attachments?.length ?? 0) > 0,
     };
   }
 
