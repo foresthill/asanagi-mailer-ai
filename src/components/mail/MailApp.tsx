@@ -273,6 +273,9 @@ export function MailApp({
   const [refreshing, setRefreshing] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selected, setSelected] = useState<Email | null>(null);
+  // 本文を再取得中（selectEmail の cache→live 差し替え待ち）。旧本文は出したまま
+  // EmailReader 上端に不定長バーを出し、「更新されない」ように見える問題を解消。
+  const [readerLoading, setReaderLoading] = useState(false);
   const [thread, setThread] = useState<Email[] | null>(null);
   useEffect(() => {
     threadRef.current = thread;
@@ -1845,6 +1848,7 @@ export function MailApp({
   const selectEmail = useCallback(
     async (id: string) => {
       setSelectedId(id);
+      setReaderLoading(true); // 取得開始（supersede 時は後続 call が再度 true にする）
       // 同じ会話内の別メッセージへ切替えたときは、取得を待たずロード済みの会話から
       // 即座に本文を差し替える（キャッシュ往復の数百ms〜数秒、前のメール＝検索結果が
       // 出たままになる「タブを押しても検索結果が上にくる」事象を断つ）。full fetch は
@@ -1938,6 +1942,7 @@ export function MailApp({
         showToast(data.error ?? "メールを開けませんでした");
         if (data.needsReauth) setShowSettings(true); // 再認証へ誘導
       }
+      setReaderLoading(false); // 取得完了（supersede 時は上の早期 return で触らない）
     },
     [
       classify,
@@ -2630,6 +2635,7 @@ export function MailApp({
   const readerEl = (
     <EmailReader
       email={selected}
+      loading={readerLoading}
       thread={thread}
       folder={folder}
       classifying={classifying}
