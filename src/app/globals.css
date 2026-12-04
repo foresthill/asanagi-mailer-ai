@@ -186,6 +186,17 @@ body {
   animation: fade-in 0.18s ease-out;
 }
 
+/* 本文ペインの「取得中」インジケータ（EmailReader 上端の不定長バー）。
+   旧本文は出したまま、再取得中であることだけを示す。 */
+@keyframes reader-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(400%);
+  }
+}
+
 @keyframes slide-up {
   from {
     opacity: 0;

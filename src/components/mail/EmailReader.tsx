@@ -94,8 +94,12 @@ export function EmailReader({
   hasNote,
   onAddTodoDue,
   onSaveToObsidian,
+  loading,
 }: {
   email: Email | null;
+  /** 本文を再取得中（キャッシュ→ライブの差し替え待ち）。旧本文は出したまま上端に
+   *  不定長バーを出し、「更新されない」ように見える問題を解消する。 */
+  loading?: boolean;
   /** Conversation containing the email (oldest first); null while loading. */
   thread: Email[] | null;
   folder: FolderView;
@@ -351,6 +355,16 @@ export function EmailReader({
         fullscreen ? "fixed inset-0 z-50" : "flex-1",
       )}
     >
+      {/* 本文再取得中の不定長バー（旧本文は出したまま・「更新中」を示す）。 */}
+      {loading && (
+        <div
+          className="h-0.5 w-full shrink-0 overflow-hidden bg-accent-soft"
+          role="progressbar"
+          aria-label={t("reader.loading")}
+        >
+          <div className="h-full w-1/3 bg-accent animate-[reader-indeterminate_1.1s_ease-in-out_infinite]" />
+        </div>
+      )}
       {/* Action bar — concept: one accent primary (返信), quiet icon-only
           secondaries grouped by meaning (①仕分け ｜ ②表示 … 右 ③返信)。
           狭い本文幅（左右表示）では折り返して全部に手が届くようにする。 */}
