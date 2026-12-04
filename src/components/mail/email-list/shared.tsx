@@ -58,24 +58,44 @@ export function Highlighted({ text, terms }: { text: string; terms: string[] }) 
 export function previewFor(email: Email, terms: string[]): string {
   const base = email.snippet ?? "";
   if (!terms.length) return base;
-  const lowBase = base.toLowerCase();
-  if (terms.some((t) => lowBase.includes(t.toLowerCase()))) return base; // already visible
-  const body = email.body ?? "";
-  const lowBody = body.toLowerCase();
-  let at = -1;
-  let len = 0;
-  for (const t of terms) {
-    const i = lowBody.indexOf(t.toLowerCase());
-    if (i >= 0 && (at < 0 || i < at)) {
-      at = i;
-      len = t.length;
+
+  // 一致語の最初の出現位置を探す（複数キーワードなら最も手前）。
+  const firstMatch = (hay: string): { at: number; len: number } => {
+    const low = hay.toLowerCase();
+    let at = -1;
+    let len = 0;
+    for (const t of terms) {
+      const i = low.indexOf(t.toLowerCase());
+      if (i >= 0 && (at < 0 || i < at)) {
+        at = i;
+        len = t.length;
+      }
     }
-  }
-  if (at < 0) return base; // hit was elsewhere (件名/差出人/宛先)
-  const start = Math.max(0, at - 40);
-  const end = Math.min(body.length, at + len + 60);
-  const cut = body.slice(start, end).replace(/\s+/g, " ").trim();
-  return `${start > 0 ? "…" : ""}${cut}${end < body.length ? "…" : ""}`;
+    return { at, len };
+  };
+
+  // スニペットに一致があればそれを（読みやすい本文プレビュー）、無ければ本文全体を
+  // 切り出し元にする。※「スニペットに含まれる＝見えている」とは限らない：プレビューは
+  // 1行 truncate なので、一致語がスニペットの後方にあると見切れる（ユーザー報告:
+  // どこに当たったか分からない）。なので含まれていても位置で窓を切り直す。
+  const snip = firstMatch(base);
+  const source = snip.at >= 0 ? base : (email.body ?? "");
+  const { at, len } = snip.at >= 0 ? snip : firstMatch(email.body ?? "");
+  if (at < 0) return base; // 一致は件名/差出人/宛先 → スニペットのまま
+
+  // 一致語の「手前」の文脈は最小限にして、一致語（探しているURL等）を先頭付近へ出す。
+  // 前文脈を長く取ると truncate で一致語が右へ押し出されて見切れるため。行頭に積もった
+  // 引用記号（>>>）は意味が薄く幅を食うので先頭だけ除く。
+  const BEFORE = 12;
+  const AFTER = 100;
+  const start = Math.max(0, at - BEFORE);
+  const end = Math.min(source.length, at + len + AFTER);
+  const cut = source
+    .slice(start, end)
+    .replace(/\s+/g, " ")
+    .replace(/^(?:>\s*)+/, "")
+    .trim();
+  return `${start > 0 ? "…" : ""}${cut}${end < source.length ? "…" : ""}`;
 }
 
 /**
