@@ -68,12 +68,18 @@
   - 検証: tsc=0 / eslint=0。実データ(desktop DB read-only)で複数ヒットをシミュレートし、一致語が先頭 pos 9〜13 に出ることを確認（本文一致・スニペット後方一致 両方）。⚠️実機反映は新ビルド(v0.5.56)が要る（現行 v0.5.55 は旧 previewFor=before40）。
   - 補足(別タスク): さらに見やすくするなら検索時だけ `line-clamp-2` で文脈増（レイアウト変更・別立て）。
 
-- [ ] **C-dup. 同一メール（同一 Message-ID）が一覧に重複表示される（「3通も送った？」の正体）** ※2026-12-04 ユーザー報告・実データ確認済
+- [~] **C-dup. 同一メール（同一 Message-ID）が一覧・スレッドに重複表示される（「3通も送った？」の正体）** ※2026-12-04 ユーザー報告・実データ確認済／**read-side dedup 実装（fix/20261204-dedup-message-id・PR）・根治(同期/データprune)は残**
   - 症状: 「御礼」スレッドが ⌄3 で同一内容が3行。ユーザー「本当に3通も送ってる？バグ？」。
   - 実データ（デスクトップ版DB直読み・read-only）: **実体は1通**。3行とも同じ `message_id`（`<E702…@igrek.biz>`・同一本文 body_len=165・受信メール）。ローカルは別IDで3重キャッシュ: `imap/INBOX:3364`＋`imap/INBOX:3365`（同INBOXに別UID）＋`imap/INBOX.Archive:791`（アーカイブ側）。→ **送信事故ではない／朝凪が送ったものでもない**（received）。
   - 規模: 同一 message_id の重複グループ **211**・重複行 **464**・余剰 **253行／全1060行**（≈24%）。IMAP 内訳 INBOX 489＋INBOX.Archive 301＋Sent 182＋pending 82。アーカイブ済みが INBOX と INBOX.Archive の両方に別ID(=mailbox:uid)で残るのが主因＋INBOX内に同一UID違いも散見。
   - 原因（特定）: ローカルキャッシュのキーが `(account, id=mailbox:uid)`。同一サーバーメッセージが複数メールボックス（INBOX / INBOX.Archive）・複数UIDに現れると別行として保存され、一覧・スレッド数が `message_id` で畳まれない。`lib/db.ts`（messages PK=(account,id)）／一覧・スレッド集計（`threadCounts`/`cachedThread` 周辺）。
-  - 修正方針（未着手・要・方式決め）: 第一手は **読み取り側で message_id 重複排除**（1件に畳む・状態は inbox > archived を優先、fetched_at 新しい方など）。根治は **IMAP 同期側**で Archive を別メッセージ扱いしない（Gmailの All Mail/ラベル相当）。DB 行の既存重複クリーンアップも別途。※一覧件数/スレッド数に影響するため慎重検証。実装前に方式をユーザーと確認。
+  - ✅ 第一手＝**読み取り側で message_id 重複排除（非破壊・DB行は消さない）** 実装（PR）:
+    - `lib/db.ts` に `dedupeByMessageId(emails)`（キー=`account+message_id`、残す1通の選好 = 状態 inbox>sent>archived>spam>trashed → starred → read → id 安定、入力順保持、message_id 空は常に残す）。
+    - 適用: `cachedThread`（IMAP は `provider.thread` 無く常にここ＝スレッド展開の「3通」解消）／一覧 `route.ts finalize`＋starred 経路（ライブ×キャッシュを provider id でマージした後に畳む）。
+    - `threadCounts` を **distinct message_id**（＋message_id空の行は各1）で数え、会話バッジの水増しを解消。
+    - 併せて `cachedThread` の `LIMIT 50` を **dedup 後に** 効かせるよう修正（生 LIMIT だと重複だらけのスレッドでバッジ=distinct と表示数がズレる実バグを炙り出した→生は LIMIT 500→畳んで 50 件）。
+    - 実データ検証（デスクトップDB直読み・read-only）: 最悪スレッド 生83行→**23通**（＝threadCounts distinct 23 と一致）／archived 519→278／imap 全 1064→809。tsc=0 / eslint=0。
+  - ⚠️ 残（根治・別PR・方式確認要）: (1) **IMAP 同期側**で Archive を別メッセージ扱いしない／UID 再採番で旧行を残さない。(2) **既存 DB の冗長行 prune**（破壊的＝`prune()` で message_id ごとに preferEmail の負け行を削除。保持上限を食う ~24% の無駄を回収）。read-side は表示を直すが DB は肥大し続けるため。
   - 優先度: 中（不安の元＝「送った？」の誤解を生む）。#499（止まらない）とは別PR。
 
 ---
