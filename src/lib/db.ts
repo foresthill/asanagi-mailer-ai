@@ -165,6 +165,45 @@ function rowToEmail(r: Record<string, unknown>): Email {
 }
 
 /** Insert or refresh a batch of fetched emails, then prune old rows. */
+/**
+ * 同一メールが複数行で残るのを「読み取り時に」1通へ畳む（非破壊＝行は消さない）。
+ * IMAP（特に Exchange/Outlook）は UID が別エポックで振り直されたり、同じメールが
+ * 複数フォルダ（INBOX と Archive）に在ると、PRIMARY KEY(account,id) の別 id として
+ * 重複行が溜まる（同一 message_id・別 id）。一覧やスレッド展開で「1通が2〜4通に
+ * 見える」ユーザー報告の実体がこれ。(account, message_id) 単位に畳んで表示する。
+ * message_id が空の行は安全に同一判定できないので常に残す。入力の並び順は保つ。
+ */
+const STATE_RANK: Record<string, number> = {
+  inbox: 0,
+  sent: 1,
+  archived: 2,
+  spam: 3,
+  trashed: 4,
+};
+function preferEmail(a: Email, b: Email): Email {
+  // 残す1通の選好: 生きているフォルダ(inbox>sent>archived…) → スター付き → 既読
+  // （確定情報が乗っている）→ id 安定。どれも同点なら決定的に a。
+  const ra = STATE_RANK[a.state] ?? 9;
+  const rb = STATE_RANK[b.state] ?? 9;
+  if (ra !== rb) return ra < rb ? a : b;
+  if (!!a.starred !== !!b.starred) return a.starred ? a : b;
+  if (!!a.read !== !!b.read) return a.read ? a : b;
+  return a.id <= b.id ? a : b;
+}
+export function dedupeByMessageId(emails: Email[]): Email[] {
+  const winner = new Map<string, Email>();
+  for (const e of emails) {
+    if (!e.messageId) continue;
+    const key = `${e.account ?? ""}\n${e.messageId}`;
+    const prev = winner.get(key);
+    winner.set(key, prev ? preferEmail(prev, e) : e);
+  }
+  return emails.filter((e) => {
+    if (!e.messageId) return true;
+    return winner.get(`${e.account ?? ""}\n${e.messageId}`) === e;
+  });
+}
+
 export function upsertEmails(account: string, emails: Email[]): void {
   if (!emails.length) return;
   const d = getDb();
@@ -313,7 +352,13 @@ export function threadCounts(account: string, threadIds: string[]): Map<string, 
     const marks = chunk.map(() => "?").join(",");
     const rows = db
       .prepare(
-        `SELECT thread_id, COUNT(*) AS n FROM messages
+        // 重複行（同一 message_id・別UID/複数フォルダ）で会話バッジが水増しされるのを防ぐ。
+        // distinct な message_id ＋ message_id 空の行は各1として数える（dedupeByMessageId と同義）。
+        `SELECT thread_id,
+            COUNT(DISTINCT CASE WHEN message_id IS NOT NULL AND message_id <> ''
+                                THEN message_id END)
+            + SUM(CASE WHEN message_id IS NULL OR message_id = '' THEN 1 ELSE 0 END) AS n
+         FROM messages
          WHERE account = ? AND thread_id IN (${marks}) GROUP BY thread_id`,
       )
       .all(account, ...chunk) as { thread_id: string; n: number }[];
@@ -326,10 +371,16 @@ export function threadCounts(account: string, threadIds: string[]): Map<string, 
 export function cachedThread(account: string, threadId: string): Email[] {
   const rows = getDb()
     .prepare(
-      "SELECT * FROM messages WHERE account = ? AND thread_id = ? ORDER BY date ASC LIMIT 50",
+      // 生の上限は余裕を持たせ（重複行で埋まるため）、畳んだ後に 50 件へ切る。
+      // LIMIT を dedup 前に効かせると、重複だらけのスレッドで生50行が数通に畳まれ、
+      // 会話バッジ(threadCounts=distinct)と表示数がズレる（＝この修正で判明した実バグ）。
+      "SELECT * FROM messages WHERE account = ? AND thread_id = ? ORDER BY date ASC LIMIT 500",
     )
     .all(account, threadId) as Record<string, unknown>[];
-  return rows.map(rowToEmail);
+  // 同一 message_id の重複行（別UID / 複数フォルダ）を1通に畳んでから返す。
+  // IMAP では provider.thread が無く常にここを通るので、スレッド展開の
+  // 「同じメールが3通」はここで解消される。表示は会話サイズと揃えて 50 件まで。
+  return dedupeByMessageId(rows.map(rowToEmail)).slice(0, 50);
 }
 
 /** Keep the cache in sync with provider-side mutations (read/move). */

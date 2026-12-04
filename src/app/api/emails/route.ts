@@ -3,6 +3,7 @@ import { listAccounts, getProviderFor } from "@/lib/email/accounts";
 import {
   cachedList,
   cachedStarred,
+  dedupeByMessageId,
   existingIds,
   prunePendingSent,
   repliedThreadIds,
@@ -83,9 +84,10 @@ async function finalize(lists: Email[][], state: FolderView): Promise<Email[]> {
   const threatSenders = await listThreatSenders();
   const safeSenders = await listSafeSenders();
   const annotated = annotateImportance(
-    lists
-      .flat()
-      .filter(afterHorizon)
+    // 同一 message_id の重複行（別UID / 複数フォルダ）を1通へ畳んでから整列・上限。
+    // ライブ取得分とキャッシュを provider id でマージした後なので、別 id・同一
+    // メールがここまで残る。cap はこの畳み込み後の件数に対して効かせる。
+    dedupeByMessageId(lists.flat().filter(afterHorizon))
       .sort((a, b) => +new Date(b.date) - +new Date(a.date))
       .slice(0, LIST_CAP),
     signals,
@@ -128,13 +130,13 @@ export async function GET(req: Request) {
     if (state === "starred") {
       const signals = await listSignals();
       const emails = annotateImportance(
-        targets
-          .flatMap((a) =>
+        dedupeByMessageId(
+          targets.flatMap((a) =>
             markReplied(a.key, cachedStarred([a.key])).map((e) =>
               tag(a.key, e),
             ),
-          )
-          .sort((a, b) => +new Date(b.date) - +new Date(a.date)),
+          ),
+        ).sort((a, b) => +new Date(b.date) - +new Date(a.date)),
         signals,
       );
       return NextResponse.json({ emails, accounts, stale: [] });
