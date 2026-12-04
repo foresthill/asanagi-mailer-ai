@@ -26,9 +26,17 @@ import { recordLog, errMsg } from "@/lib/logbuf";
 
 export const dynamic = "force-dynamic";
 
-/** API ids are account-qualified: `${account}/${providerId}`. */
+/**
+ * API ids are account-qualified: `${account}/${providerId}`.
+ *
+ * 一覧ペイロードから `html` を外す（メモリ肥大の根治）。引用元メールの実HTML（インライン
+ * base64 画像を含む）はキャッシュに積もると全体で数十MBに達し、一覧（最大300件）が毎回
+ * それを返すと WKWebView のメモリ圧（macOS「アプリケーションメモリが不足」）＋GC で本文
+ * 入力がもたつく。一覧は html を使わない（本文ペインは開いた時に /api/emails/[id] で個別
+ * 取得する）。本文テキスト（body）は cache-first の即時描画・検索に要るので残す。
+ */
 function tag(account: string, e: Email): Email {
-  return { ...e, account, id: `${account}/${e.id}` };
+  return { ...e, account, id: `${account}/${e.id}`, html: undefined };
 }
 
 /**
