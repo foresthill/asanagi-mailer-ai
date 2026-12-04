@@ -96,6 +96,11 @@ async function fetchWithTimeout(
 // 無応答のとき、スピナーが永久に回る（サーバのルートが返らない）のを防ぐ安全網。
 // 接続済みで遅いだけなら逐次が始まった時点で解除する＝生成は途中で打ち切らない。
 const AI_DRAFT_TTFT_TIMEOUT_MS = 45_000;
+// 逐次開始後、無進捗がこの時間続いたらストールとみなして打ち切る。オンプレ弱モデルは
+// 「最初の1行は返すが途中で止まる」ことが散発し、以前は初回トークンで安全網タイマを
+// 解除していたため、以後はスピナーが永久に回っていた（ユーザー報告「一生終わらない」）。
+// トークンが届くたびにリセットするので、進んでいる限り打ち切らない＝遅いだけの生成は生かす。
+const AI_DRAFT_IDLE_TIMEOUT_MS = 30_000;
 
 // 作成中の下書きを自動バックアップする間隔（最後の編集からこの秒数アイドルで保存）。
 // PCのフリーズ/クラッシュで書きかけを失わないための安全網。同じ draft id を使い回して
@@ -406,14 +411,19 @@ export function ReplyComposer({
     }
     let got = false; // 使えるスナップショットを1つでも受け取ったか
     let timedOut = false;
-    // 最初のスナップショットが来る前に時間切れ＝接続不可/無応答とみなして中断。
-    // 逐次が始まれば（got=true）このタイマは解除し、遅いだけの生成は打ち切らない。
-    const timer = setTimeout(() => {
-      if (!got) {
+    // 無進捗タイマ。最初のトークンまでは TTFT（接続不可/無応答の検知）、逐次が始まれば
+    // IDLE（途中ストールの検知）に切り替える。トークンが届くたびに armIdle で張り直す
+    // ので、進んでいる限り打ち切らない（遅いだけの生成は生かす）。止まった生成だけ
+    // 打ち切り、スピナーの永久回転を防ぐ。
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const armIdle = (ms: number) => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
         timedOut = true;
         ctrl.abort();
-      }
-    }, AI_DRAFT_TTFT_TIMEOUT_MS);
+      }, ms);
+    };
+    armIdle(AI_DRAFT_TTFT_TIMEOUT_MS);
     try {
       const res = await fetch("/api/ai/reply", {
         method: "POST",
@@ -474,10 +484,10 @@ export function ReplyComposer({
           return;
         }
         if (!got) {
-          clearTimeout(timer); // 初回トークン到着＝接続OK。安全網を解除。
-          setStreamingDraft(true); // エディタを表に出す
+          setStreamingDraft(true); // 初回トークン到着＝接続OK。エディタを表に出す
         }
         got = true;
+        armIdle(AI_DRAFT_IDLE_TIMEOUT_MS); // 進捗あり＝ストール検知タイマを張り直す
         applySnap(o);
         // AIの本文（引用前）を控え、送信時に実送信との差分を学習する。
         if (o.done && o.ai && !isForward && o.body) aiBaselineRef.current = o.body;
@@ -495,27 +505,29 @@ export function ReplyComposer({
         if (buf) handleLine(buf); // 最終行
       }
       if (!mountedRef.current) return;
-      if (failed || !got) {
-        // AI生成が失敗（クレジット切れ等）でも、引用付きの定型文を必ず用意して
-        // 手書きできるようにする（引用が消える問題の修正）。
+      if (!got) {
+        // 1行も受け取れなかった＝引用付きの定型文を用意して手書きできるようにする。
         setInitialDraft(initialHead);
-        if (failed) {
-          setNote(t("composer.toast.genFailed"));
-          setAiFailed(true);
-        }
+      }
+      if (failed) {
+        // 途中まで受け取れていてもエラー行で終わった場合は再生成導線を出す。受け取り
+        // 済みの本文はそのまま残す（中止と同じく「その時点で保持」）。
+        setNote(t("composer.toast.genFailed"));
+        setAiFailed(true);
       }
     } catch (e) {
-      // Cancelled / timed out / failed → fall back to the plain template (editable).
       if (!mountedRef.current) return;
-      setInitialDraft(initialHead);
+      // 受け取った本文があるなら「その時点で保持」（中止＝全リセットをやめる）。1行も
+      // 来ていなければ引用付きの定型文に戻して手書きできるようにする。
+      if (!got) setInitialDraft(initialHead);
       if ((e as Error).name === "AbortError") {
         if (timedOut) {
-          // 接続不可・無応答でタイムアウト＝「つなぎ直して再生成」導線を出す。
+          // 途中ストール or 接続不可・無応答でタイムアウト＝「つなぎ直して再生成」導線。
           setNote(t("composer.toast.genTimeout"));
           setAiFailed(true);
         } else {
-          // ユーザーが「中止して自分で書く」。手書きに切り替えつつ、気が変わって
-          // 接続し直したときのために「AIで再生成」導線も残す。
+          // ユーザーが「中止」。受け取り済みの本文はそのまま残し、気が変わって接続し
+          // 直したときのために「AIで再生成」導線も残す。
           setNote(t("composer.toast.genCancelled"));
           setAiFailed(true);
         }
@@ -524,7 +536,7 @@ export function ReplyComposer({
         setAiFailed(true);
       }
     } finally {
-      clearTimeout(timer);
+      if (idleTimer) clearTimeout(idleTimer);
       if (mountedRef.current) {
         setGenerating(false);
         setStreamingDraft(false);
@@ -573,12 +585,16 @@ export function ReplyComposer({
     setNote(null);
     let got = false;
     let timedOut = false;
-    const timer = setTimeout(() => {
-      if (!got) {
+    // runAiDraft と同じ無進捗タイマ（TTFT→IDLE）。途中ストールで永久スピナーにしない。
+    let idleTimer: ReturnType<typeof setTimeout> | null = null;
+    const armIdle = (ms: number) => {
+      if (idleTimer) clearTimeout(idleTimer);
+      idleTimer = setTimeout(() => {
         timedOut = true;
         ctrl.abort();
-      }
-    }, AI_DRAFT_TTFT_TIMEOUT_MS);
+      }, ms);
+    };
+    armIdle(AI_DRAFT_TTFT_TIMEOUT_MS);
     try {
       const res = await fetch("/api/ai/compose", {
         method: "POST",
@@ -618,10 +634,10 @@ export function ReplyComposer({
           return;
         }
         if (!got) {
-          clearTimeout(timer); // 初回トークン到着＝接続OK
-          setStreamingDraft(true);
+          setStreamingDraft(true); // 初回トークン到着＝接続OK
         }
         got = true;
+        armIdle(AI_DRAFT_IDLE_TIMEOUT_MS); // 進捗あり＝ストール検知タイマを張り直す
         if (o.subject) setSubject(o.subject); // 新規は件名も採用（Re: 無し）
         setInitialDraft(o.body ?? "");
       };
@@ -647,7 +663,7 @@ export function ReplyComposer({
         else if ((e as Error).name !== "AbortError") setNote(t("composer.toast.genFailed"));
       }
     } finally {
-      clearTimeout(timer);
+      if (idleTimer) clearTimeout(idleTimer);
       if (mountedRef.current) {
         setGenerating(false);
         setStreamingDraft(false);

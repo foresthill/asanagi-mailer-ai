@@ -170,6 +170,9 @@ export async function POST(req: Request) {
       schema: draftSchema,
       system: REPLY_SYSTEM,
       prompt,
+      // クライアントが中止/アイドル打ち切りで切断したら上流生成も止める。放置すると
+      // オンプレ生成が走り続ける/ハングが残る（node:sqlite ログも書かれ続ける）。
+      abortSignal: req.signal,
     });
     const logged = `[system]\n${REPLY_SYSTEM}\n\n[prompt]\n${prompt}`;
 
@@ -214,9 +217,19 @@ export async function POST(req: Request) {
               : undefined,
           });
         } catch (e) {
-          send({ error: e instanceof Error ? e.message : "generation failed" });
+          // クライアント切断後は enqueue が失敗する（送る相手がいない）。中止由来の
+          // AbortError も含め、ここで握りつぶしてストリームを静かに閉じる。
+          try {
+            send({ error: e instanceof Error ? e.message : "generation failed" });
+          } catch {
+            /* client already gone */
+          }
         } finally {
-          controller.close();
+          try {
+            controller.close();
+          } catch {
+            /* already closed by client disconnect */
+          }
         }
       },
     });
