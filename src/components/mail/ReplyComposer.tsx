@@ -396,6 +396,17 @@ export function ReplyComposer({
   const withQuote = (text: string) =>
     quoteText ? `${text.replace(/\s+$/, "")}\n\n${quoteText}` : text;
 
+  // 引用の折りたたみ表示用。畳んでいると本文が途中で「切れた/消えた」ように見え不安
+  // （B4）。行数と先頭1行（ゴースト）を出し、「欠落ではなく畳んでいる・送信時に付く」
+  // と一目で分かるようにする。引用記号(>)は行頭だけ剥がす。
+  const quoteLineCount = quoteText ? quoteText.split(/\r?\n/).length : 0;
+  const quoteGhost = quoteText
+    ? (quoteText.split(/\r?\n/).find((l) => l.replace(/^>+\s*/, "").trim()) ?? "")
+        .replace(/^>+\s*/, "")
+        .trim()
+        .slice(0, 80)
+    : "";
+
   // AI初回下書きの生成（初回マウント時と「AIで再生成」ボタンで共用）。接続不可・
   // 無応答でスピナーが永久に回らないよう、最初のトークンが来るまでに安全網タイマを
   // 置く。失敗時は必ず引用付きの手書きテンプレにフォールバックし、aiFailed を立てる。
@@ -1574,13 +1585,21 @@ export function ReplyComposer({
               <button
                 type="button"
                 onClick={() => setShowQuote((v) => !v)}
-                className="flex items-center gap-1 text-fg-subtle transition-colors hover:text-fg-muted"
+                className="flex items-center gap-1 text-fg-muted transition-colors hover:text-fg"
               >
                 <ChevronRight
                   className={`size-3.5 transition-transform ${showQuote ? "rotate-90" : ""}`}
                 />
-                {showQuote ? t("composer.quote.hide") : t("composer.quote.show")}
+                {showQuote
+                  ? t("composer.quote.hide")
+                  : `${t("composer.quote.attached")} · ${quoteLineCount}${t("composer.quote.linesSuffix")}`}
               </button>
+              {/* 畳んでいる間は先頭1行をゴースト表示＝「中身がある・畳んでいるだけ」と分かる。 */}
+              {!showQuote && quoteGhost && (
+                <div className="mt-1 truncate border-l-2 border-border py-0.5 pl-2 text-fg-subtle">
+                  {quoteGhost}…
+                </div>
+              )}
               {showQuote && (
                 <pre className="mt-1 max-h-48 select-text overflow-y-auto whitespace-pre-wrap rounded-lg border border-border bg-surface px-3 py-2 font-sans text-[13px] leading-6 text-fg-muted">
                   {quoteText}
