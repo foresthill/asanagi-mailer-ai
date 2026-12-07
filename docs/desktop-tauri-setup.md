@@ -205,3 +205,22 @@ codesign -d --entitlements - --xml "$APP/Contents/Resources/.../node" 2>/dev/nul
 - deep-link プラグインが `"mailto"`（標準スキーム）を**desktop で受けられるか**は、プラグインの docs に標準スキームの明記が無い（カスタムスキーム例が中心）。`CFBundleURLTypes` での宣言＋Apple Event (`kAEGetURL`) 経由で `onOpenUrl` が発火する想定だが、**実アプリで要確認**。発火しない場合は Rust 側で `kAEGetURL` を直接ハンドルする代替を検討。
 - `mailto` の本文長・改行・日本語の `%` エンコードの取りこぼし（パーサの堅牢性）。
 - 「既定メール」にした状態で、通常の Web リンクの `mailto:` も全部朝凪に来る（意図通りだが、ユーザーに説明が要る）。
+
+## Stage E — リモートオリジンからの invoke（添付保存・外部リンク）✅ 実装済み（ハマりどころ）
+
+本体画面は Node サイドカーから `http://127.0.0.1:<port>` で配信される **リモートオリジン**。Tauri は既定ではローカルコンテンツにしか自作コマンド（`#[tauri::command]`）の invoke を許可しないため、**この画面からの invoke が「無言で無反応」になる**のが繰り返しハマる点（過去2回: 添付の保存ダイアログ無反応 → 本文リンクがブラウザで開かない）。
+
+### E-1. 自作コマンドをリモートオリジンに許可する
+
+- `src-tauri/capabilities/remote.json`: `remote.urls` に `http://localhost:*` と `http://127.0.0.1:*`、`permissions` に `allow-app-commands` を入れる。
+- `src-tauri/permissions/app-commands.toml`: `allow-app-commands` の `commands.allow` に自作コマンド名を列挙（`save_file_dialog` / `save_file_to_dir` / `pick_folder` / `open_external` / `rebuild_menu`）。**新しい自作コマンドを frontend から invoke するなら、必ずここに追記**しないと runtime authority に弾かれる。
+- 切り分け目印: 起動ごとに frontend が `invoke("rebuild_menu")` を呼び、成功するとアプリログ（`~/Library/Logs/<identifier>/asanagi.log`）に `native menu rebuilt in lang = ...` が出る。これが出ていれば「リモートオリジンからの invoke 経路自体は生きている」と判断できる。
+
+### E-2. メール本文（HTML）のリンクを OS ブラウザで開く
+
+本文は **サンドボックス iframe（`sandbox="allow-same-origin"`・allow-scripts 無し＝メールの JS は実行しない）** で描画する。クリック傍受の要点:
+
+- `allow-same-origin` があるので、親から `iframe.contentDocument` にクリックリスナーを張れる（本文高さ合わせ `fit()` も同じ経路）。
+- リスナーは **キャプチャ段階**（`addEventListener("click", handler, true)`）で登録する。**バブル段階だと、WKWebView がアンカーの既定動作（`target=_blank` の新規ウィンドウ要求＝デスクトップでは無反応）を先に処理してしまい、クリックがリスナーまで届かず `open_external` が一度も呼ばれない**（＝「HTML表示だとリンクが開かない」の原因）。
+- `<base target="_blank">` は付けない。`sandbox` に `allow-popups` も付けない（競合する既定動作を無くし、メールにポップアップを開かせない硬化）。キャプチャで `preventDefault` してから `open_external`（デスクトップ）／`window.open`（ブラウザ）へ明示的にルートする。
+- 実装: `src/components/mail/HtmlMailView.tsx`。成功時はアプリログに `open_external: launched /usr/bin/open for <URL>`。
