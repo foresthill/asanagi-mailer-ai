@@ -862,7 +862,11 @@ export async function recordSweepAction(
     }
   };
   upsert(fromEmail, "sender");
-  upsert(domain, "domain");
+  // ドメイン全体への一般化は trash（迷惑ドメイン）のときだけ。archive は「この1通を
+  // 片付けた」の意で、会社の1人をアーカイブしただけでドメイン全体を自動アーカイブ
+  // すると、同じ会社の重要送信者まで受信トレイから消える事故になる（実害あり）。
+  // archive は sender 単位に留める。
+  if (action === "trash") upsert(domain, "domain");
   await writeJson(SWEEP_ACTIONS, all);
 }
 
