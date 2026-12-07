@@ -2743,19 +2743,24 @@ export function MailApp({
         />
       )}
       {view === "contacts" && (
-        <ContactsView
-          onComposeTo={(to: EmailAddress) =>
-            startCompose({
-              kind: "new",
-              mode: "plain",
-              to: [to],
-              cc: [],
-              subject: "",
-              body: "",
-              account: account !== "all" ? account : undefined,
-            })
-          }
-        />
+        // 受信箱と同じく flex-1 + overflow-hidden の行で高さを確定させる。これが
+        // 無いと ContactsView 内のリスト(overflow-y-auto)が高さを持てず画面外へ
+        // 伸び、スクロールできない（連絡先が下で切れる不具合）。
+        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <ContactsView
+            onComposeTo={(to: EmailAddress) =>
+              startCompose({
+                kind: "new",
+                mode: "plain",
+                to: [to],
+                cc: [],
+                subject: "",
+                body: "",
+                account: account !== "all" ? account : undefined,
+              })
+            }
+          />
+        </div>
       )}
       {view === "rules" && (
         <RulesView
