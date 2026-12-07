@@ -238,11 +238,28 @@ export function ReplyComposer({
     }
     return out;
   }, [init.history, init.source]);
-  // 相談の送信時に最新の下書き本文を取得する（添削と同じ投影ロジック）。
-  const getDraftText = () =>
-    richMode
-      ? (richEditorRef.current?.getText() ?? richText)
-      : (editorRef.current?.getText() ?? body);
+  // リッチモードで read-only 引用を本文へ再付与する HTML を組み立てる
+  // （エディタのシード／添削提案の適用で共用）。
+  const buildQuoteHtml = () =>
+    quoteText
+      ? `<br>${
+          init.source?.html
+            ? quoteBlock(DOMPurify.sanitize(init.source.html))
+            : quoteBlock(plainTextToHtml(quoteText))
+        }`
+      : "";
+  // 相談・添削・レビュー・翻訳が参照する「自分の本文(head)」。プレーンは引用が
+  // エディタ外なので editor のテキスト＝head。リッチはエディタに引用も載って
+  // いるので separateQuote で引用を落とす。これで引用が AI に一切渡らない
+  // （＝「添削は自分の書いた文章だけ」。リッチで引用まで直そうとして遅くなる
+  // 事故の解消。プレーン側は従来どおり）。
+  const getDraftText = () => {
+    if (richMode) {
+      const text = richEditorRef.current?.getText() ?? richText;
+      return separateQuote(text, quoteText || undefined).head;
+    }
+    return editorRef.current?.getText() ?? body;
+  };
   // AI指示入力の Enter 判定: IME 変換確定の Enter で送信しない（WKWebView は
   // isComposing=false で確定Enterが届くため自前追跡＋keyCode229も見る。imeEnter）。
   const instrImeRef = useRef<ImeEnterGuard | null>(null);
@@ -291,9 +308,7 @@ export function ReplyComposer({
     error?: string;
   } | null>(null);
   async function runReview() {
-    const current = richMode
-      ? (richEditorRef.current?.getText() ?? richText)
-      : (editorRef.current?.getText() ?? body);
+    const current = getDraftText(); // 引用を除いた自分の本文だけをレビュー
     if (!current.trim()) {
       setNote(t("composer.toast.noBody"));
       return;
@@ -330,9 +345,7 @@ export function ReplyComposer({
     error?: string;
   } | null>(null);
   const translateCheck = async () => {
-    const current = richMode
-      ? (richEditorRef.current?.getText() ?? richText)
-      : (editorRef.current?.getText() ?? body);
+    const current = getDraftText(); // 引用を除いた新規本文だけを訳す
     if (!current.trim()) {
       setNote(t("composer.toast.noBody"));
       return;
@@ -761,7 +774,9 @@ export function ReplyComposer({
    * for rich content).
    */
   async function runSuggestRich(instruction: string) {
-    const current = richEditorRef.current?.getText() ?? richText;
+    // 引用を除いた自分の本文(head)だけを添削対象にする。リッチエディタは引用も
+    // 載せているので、全文を送ると引用まで直そうとして遅くなる（本件の修正）。
+    const current = getDraftText();
     if (!current.trim()) {
       setNote(t("composer.toast.noBody"));
       return;
@@ -797,12 +812,18 @@ export function ReplyComposer({
     }
   }
 
-  /** Apply the rich-mode proposal: replace the body with the revised text. */
+  /**
+   * Apply the rich-mode proposal: replace the user's writing (head) with the
+   * revised text, then re-append the read-only quote so it isn't lost (the
+   * proposal is head-only because 添削 never sees the quote).
+   */
   function applyRichProposal() {
     if (richProposal == null) return;
     const hasImg = (richEditorRef.current?.getHtml() ?? "").includes("<img");
     if (hasImg && !window.confirm(t("composer.confirm.simplify"))) return;
-    richEditorRef.current?.setHtml(wrapHtmlBody(plainTextToHtml(richProposal)));
+    richEditorRef.current?.setHtml(
+      wrapHtmlBody(plainTextToHtml(richProposal) + buildQuoteHtml()),
+    );
     setRichText(richProposal);
     setRichProposal(null);
   }
@@ -901,7 +922,7 @@ export function ReplyComposer({
 
   /** Generate a subject from the current body on demand (AI, PII-masked). */
   async function generateSubject() {
-    const text = richMode ? (richEditorRef.current?.getText() ?? richText) : body;
+    const text = getDraftText(); // 件名は自分の本文(head)から。引用は渡さない
     if (!text.trim() || subjectBusy) return;
     setSubjectBusy(true);
     setSendError(null);
@@ -927,14 +948,7 @@ export function ReplyComposer({
     if (!richMode) {
       // リッチ編集に入るときは head に read-only 引用を足した HTML を種にする
       // （リッチ側は従来どおり本文＋引用を1つの編集対象として扱う）。
-      const quoteHtml = quoteText
-        ? `<br>${
-            init.source?.html
-              ? quoteBlock(DOMPurify.sanitize(init.source.html))
-              : quoteBlock(plainTextToHtml(quoteText))
-          }`
-        : "";
-      setRichSeed(wrapHtmlBody(plainTextToHtml(body) + quoteHtml));
+      setRichSeed(wrapHtmlBody(plainTextToHtml(body) + buildQuoteHtml()));
       setHtmlSend(true);
       setRichMode(true);
     } else {
@@ -1051,9 +1065,9 @@ export function ReplyComposer({
     const ai = aiBaselineRef.current;
     aiBaselineRef.current = null; // one-shot per compose
     if (!ai) return;
-    const finalHead = richMode
-      ? (richEditorRef.current?.getText() ?? richText)
-      : (editorRef.current?.getText() ?? body);
+    // 教師データは自筆部分(head)のみ。リッチモードで引用を head として記録すると
+    // 文体学習が汚染されるため、引用を除いて記録する。
+    const finalHead = getDraftText();
     if (!finalHead.trim()) return;
     void fetch("/api/ai/writing-samples", {
       method: "POST",
