@@ -100,12 +100,21 @@ export async function POST(req: Request) {
   for (const e of fresh.slice(0, 100)) {
     const learned = guessFromSignals(e.from.email, signals);
     if (learned === "low") {
-      const act = guessSweepAction(e.from.email, sweepActions) ?? "archive";
+      // 実際に選んだ処分があればそれに従う。無ければ既定は keep（受信トレイに残す）。
+      // 以前は ?? "archive" で、処分未学習の「重要度低」送信者を既定アーカイブして
+      // いたが、重要な相手まで受信トレイから消す事故の一因だった。低＝「消す」では
+      // なく「優先度が低いだけ」なので、明示的な archive/trash が無い限り残す。
+      const act = guessSweepAction(e.from.email, sweepActions) ?? "keep";
       items.push({
         id: e.id,
         ...disp(e),
         action: act,
-        reason: act === "trash" ? "学習済み: ゴミ箱" : "学習済み: 低",
+        reason:
+          act === "trash"
+            ? "学習済み: ゴミ箱"
+            : act === "archive"
+              ? "学習済み: アーカイブ"
+              : "重要度低（受信トレイに残す）",
         source: "learned",
         confidence: 1,
       });
