@@ -46,9 +46,12 @@ function addrList(list?: { name?: string; email: string }[]): string {
 export function ScheduledPanel({
   open,
   onClose,
+  inline = false,
 }: {
   open: boolean;
   onClose: () => void;
+  /** 受信箱と同じく作業カラム内のビューとして描画（モーダルではなく）。 */
+  inline?: boolean;
 }) {
   const { t } = useI18n();
   const [items, setItems] = useState<ScheduledSend[] | null>(null);
@@ -83,12 +86,20 @@ export function ScheduledPanel({
 
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
-      onClick={onClose}
+      className={
+        inline
+          ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-surface"
+          : "fixed inset-0 z-50 grid place-items-center bg-black/40 p-4"
+      }
+      onClick={inline ? undefined : onClose}
     >
       <div
-        className="flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-[var(--shadow)]"
-        onClick={(e) => e.stopPropagation()}
+        className={
+          inline
+            ? "flex min-h-0 w-full flex-1 flex-col overflow-hidden"
+            : "flex max-h-[80vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-border bg-surface shadow-[var(--shadow)]"
+        }
+        onClick={inline ? undefined : (e) => e.stopPropagation()}
       >
         <div className="flex shrink-0 items-center gap-2 border-b border-border px-5 py-3.5">
           <Clock className="size-4 text-accent" />

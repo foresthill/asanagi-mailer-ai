@@ -151,6 +151,8 @@ export function MailApp({
     | "integrations"
     | "rules"
     | "logs"
+    | "drafts"
+    | "scheduled"
   >("mail");
   // 「このメールからルールを作成」でエディタを初期値付きで開くための下書き。
   const [ruleDraft, setRuleDraft] = useState<RuleDraft | null>(null);
@@ -160,8 +162,8 @@ export function MailApp({
   const [storage, setStorage] = useState<StorageInfo | null>(null);
   const [aiOk, setAiOk] = useState(aiConfigured);
   const [showSettings, setShowSettings] = useState(false);
-  const [showScheduled, setShowScheduled] = useState(false);
-  const [showDrafts, setShowDrafts] = useState(false);
+  // 下書き・予約送信は受信箱と同じく作業カラム内のビュー（view === "drafts"/"scheduled"）。
+  // モーダルではないので showDrafts/showScheduled の state は持たない。
   const [showSweep, setShowSweep] = useState(false);
   // Auto-open the morning sweep at most once per session (and 12h via storage).
   const sweepPrompted = useRef(false);
@@ -1431,12 +1433,7 @@ export function MailApp({
   // popstate handler from also reverting a folder for our self-fired event.
   const suppressPop = useRef(false);
   useEffect(() => {
-    const open =
-      activeId !== null ||
-      showSettings ||
-      showScheduled ||
-      showDrafts ||
-      showSweep;
+    const open = activeId !== null || showSettings || showSweep;
     if (open && !backArmed.current) {
       backArmed.current = true;
       history.pushState({ asanagiOverlay: true }, "");
@@ -1446,7 +1443,7 @@ export function MailApp({
       suppressPop.current = true;
       history.back();
     }
-  }, [activeId, showSettings, showScheduled, showDrafts, showSweep]);
+  }, [activeId, showSettings, showSweep]);
 
   useEffect(() => {
     const onPop = () => {
@@ -1458,8 +1455,6 @@ export function MailApp({
       backArmed.current = false;
       // 最前面のレイヤーを1枚だけ閉じる（残りは上のeffectが再度積み直す）。
       if (showSweep) setShowSweep(false);
-      else if (showDrafts) setShowDrafts(false);
-      else if (showScheduled) setShowScheduled(false);
       else if (showSettings) setShowSettings(false);
       else if (activeId !== null) {
         // タブが開いている → 戻るで直前のタブへ。無ければ一覧に戻す（開いている
@@ -1476,15 +1471,7 @@ export function MailApp({
     };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, [
-    activeId,
-    tabsGoBack,
-    clearActive,
-    showSweep,
-    showDrafts,
-    showScheduled,
-    showSettings,
-  ]);
+  }, [activeId, tabsGoBack, clearActive, showSweep, showSettings]);
 
   // Debounced cache search; clearing the box returns to the folder view.
   useEffect(() => {
@@ -1546,12 +1533,7 @@ export function MailApp({
     // Clicking a folder returns to the list; any open tab (reader/compose) stays
     // in the strip, one click away. Only a plain list→list switch records folder
     // history (戻る returns to the previous folder) — tab history covers the rest.
-    const hadOverlay =
-      activeId !== null ||
-      showSettings ||
-      showScheduled ||
-      showDrafts ||
-      showSweep;
+    const hadOverlay = activeId !== null || showSettings || showSweep;
     if (!hadOverlay && view === "mail" && f !== folder) {
       folderStack.current.push(folder);
       history.pushState({ asanagiFolder: true }, "");
@@ -2470,7 +2452,7 @@ export function MailApp({
 
   // Resume editing a saved draft in the composer.
   const openDraft = (d: SavedDraft) => {
-    setShowDrafts(false);
+    setView("mail"); // 下書きビューから再開 → 作成タブ（mail）へ戻す
     startCompose({
       kind: "new",
       mode: "plain",
@@ -2626,7 +2608,10 @@ export function MailApp({
       onToggleTodo={toggleTodo}
       onRefresh={() => loadList(folder, account)}
       agedDraftCount={agedDraftCount}
-      onOpenDrafts={() => setShowDrafts(true)}
+      onOpenDrafts={() => {
+        if (activeId !== null) clearActive();
+        setView("drafts");
+      }}
       width={listWidth}
       horizontal={layout === "geek"}
       height={listHeight}
@@ -2710,8 +2695,14 @@ export function MailApp({
         }}
         onSelectAccountFolder={changeAccountFolder}
         onOpenSettings={() => setShowSettings(true)}
-        onOpenScheduled={() => setShowScheduled(true)}
-        onOpenDrafts={() => setShowDrafts(true)}
+        onOpenScheduled={() => {
+          if (activeId !== null) clearActive();
+          setView("scheduled");
+        }}
+        onOpenDrafts={() => {
+          if (activeId !== null) clearActive();
+          setView("drafts");
+        }}
         onOpenSweep={() => setShowSweep(true)}
         onCompose={() => openCompose("new", "plain")}
         layout={layout}
@@ -2756,6 +2747,23 @@ export function MailApp({
             })
           }
         />
+      )}
+      {view === "drafts" && (
+        // 受信箱と同じく作業カラム内のリストとして描画（モーダルではない）。
+        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <DraftsPanel
+            inline
+            open
+            onClose={() => setView("mail")}
+            onOpenDraft={openDraft}
+            onChanged={loadDraftsCount}
+          />
+        </div>
+      )}
+      {view === "scheduled" && (
+        <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+          <ScheduledPanel inline open onClose={() => setView("mail")} />
+        </div>
       )}
       {view === "rules" && (
         <RulesView
@@ -2872,16 +2880,6 @@ export function MailApp({
         open={showSettings}
         onClose={() => setShowSettings(false)}
         onSaved={setAiOk}
-      />
-      <ScheduledPanel
-        open={showScheduled}
-        onClose={() => setShowScheduled(false)}
-      />
-      <DraftsPanel
-        open={showDrafts}
-        onClose={() => setShowDrafts(false)}
-        onOpenDraft={openDraft}
-        onChanged={loadDraftsCount}
       />
     </div>
   );
