@@ -104,7 +104,9 @@ export function Sidebar({
     | "todo"
     | "integrations"
     | "rules"
-    | "logs";
+    | "logs"
+    | "drafts"
+    | "scheduled";
   onSelect: (f: FolderView) => void;
   onSelectView: (
     v:
@@ -466,9 +468,16 @@ export function Sidebar({
         <button
           onClick={onOpenDrafts}
           title={t("nav.drafts.title")}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-fg-muted transition-colors hover:bg-surface hover:text-fg"
+          className={cn(
+            "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors",
+            view === "drafts"
+              ? "bg-accent-soft font-medium text-fg"
+              : "text-fg-muted hover:bg-surface hover:text-fg",
+          )}
         >
-          <FileText className="size-4" />
+          <FileText
+            className={cn("size-4", view === "drafts" && "text-accent")}
+          />
           <span className="flex-1 text-left">{t("nav.drafts")}</span>
           {failedDraftsCount ? (
             <span
@@ -487,9 +496,16 @@ export function Sidebar({
         <button
           onClick={onOpenScheduled}
           title={t("nav.scheduled.title")}
-          className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm text-fg-muted transition-colors hover:bg-surface hover:text-fg"
+          className={cn(
+            "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition-colors",
+            view === "scheduled"
+              ? "bg-accent-soft font-medium text-fg"
+              : "text-fg-muted hover:bg-surface hover:text-fg",
+          )}
         >
-          <Clock className="size-4" />
+          <Clock
+            className={cn("size-4", view === "scheduled" && "text-accent")}
+          />
           <span className="flex-1 text-left">{t("nav.scheduled")}</span>
           {failedScheduledCount ? (
             <span
