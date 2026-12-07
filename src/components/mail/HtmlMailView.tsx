@@ -190,7 +190,7 @@ export function HtmlMailView({
       blockedImages: blocked,
       images: imgSrcs,
       hasQuote: offerToggle,
-      srcDoc: `<!doctype html><html><head><meta charset="utf-8"><base target="_blank">
+      srcDoc: `<!doctype html><html><head><meta charset="utf-8">
 <style>
   html { color-scheme: ${dark ? "dark" : "light"}; }
   body { margin: 0; padding: 14px 16px; background: ${c.bg}; font-family: -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
@@ -225,11 +225,12 @@ export function HtmlMailView({
   };
 
   // Open external links from the mail body in the OS browser. The body is a
-  // sandboxed iframe WITHOUT allow-scripts, and `<base target="_blank">` is a
-  // no-op in the desktop WebView (WKWebView makes no new window), so clicking a
-  // link would otherwise do nothing. `allow-same-origin` lets us listen for the
-  // click from the parent and route http(s) links through the `open_external`
-  // Tauri command. In a plain browser we leave `target="_blank"` to open a tab.
+  // sandboxed iframe WITHOUT allow-scripts (email JS never runs) and WITHOUT
+  // allow-popups; there is no `<base target="_blank">`. `allow-same-origin` lets
+  // the parent listen for clicks on the iframe document (see handleLoad, capture
+  // phase) and route http(s) links through the `open_external` Tauri command on
+  // desktop, or window.open in a plain browser. We always preventDefault first so
+  // the sandboxed frame never tries to navigate itself to the link.
   const onBodyLinkClick = (e: Event) => {
     if (e.defaultPrevented) return;
     const target = e.target as HTMLElement | null;
@@ -239,10 +240,11 @@ export function HtmlMailView({
     if (!/^https?:\/\//i.test(href)) return; // only http(s)
     const isDesktop =
       typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
-    // 既定のナビゲーション（WKWebView では target=_blank が無反応で「リンクが開かない」
-    // の原因）を必ず止めてから明示的にルートする。デスクトップは open_external で OS
-    // ブラウザへ。invoke が落ちたとき（従来は .catch で握り潰して無言で失敗していた）は
-    // 原因をログに残しつつ window.open にフォールバック。ブラウザ版は window.open で新規タブ。
+    // アンカーの既定ナビゲーションを必ず止めてから明示的にルートする（止めないと
+    // サンドボックス iframe が自分自身を遷移させようとする）。デスクトップは
+    // open_external で OS ブラウザへ。invoke が落ちたとき（従来は .catch で握り潰して
+    // 無言で失敗していた）は原因をログに残しつつ window.open にフォールバック。
+    // ブラウザ版は window.open で新規タブ。
     e.preventDefault();
     if (isDesktop) {
       void import("@tauri-apps/api/core")
@@ -265,7 +267,18 @@ export function HtmlMailView({
   const handleLoad = () => {
     fit();
     const doc = iframeRef.current?.contentDocument;
-    doc?.addEventListener("click", onBodyLinkClick);
+    if (!doc) {
+      // allow-same-origin が効かず contentDocument に触れない＝リンク傍受も本文の
+      // 高さ合わせも出来ない状態。切り分け用に残す（通常は到達しない）。
+      console.warn("[asanagi] mail iframe contentDocument unavailable");
+      return;
+    }
+    // キャプチャ段階で登録する。バブル段階だと、WKWebView がアンカーの既定動作
+    // （target=_blank の新規ウィンドウ要求＝デスクトップでは無反応）を先に処理して
+    // しまい、本文中リンクのクリックがここまで届かず「HTML表示だとリンクが開かない」
+    // になっていた。キャプチャはアンカーの既定動作より前に走るので、ここで必ず
+    // preventDefault してから open_external / window.open にルートできる。
+    doc.addEventListener("click", onBodyLinkClick, true);
   };
 
   return (
@@ -305,7 +318,7 @@ export function HtmlMailView({
         ref={iframeRef}
         srcDoc={srcDoc}
         onLoad={handleLoad}
-        sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+        sandbox="allow-same-origin"
         title="メール本文"
         className={
           // 本文の地色は iframe 内(srcDoc)で light/dark 切替。枠は token で揃える。
