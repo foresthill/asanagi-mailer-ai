@@ -52,7 +52,12 @@ export function relativeTime(iso: string): string {
   if (diff < hr) return `${Math.floor(diff / min)}分前`;
   if (diff < day) return `${Math.floor(diff / hr)}時間前`;
   if (diff < 7 * day) return `${Math.floor(diff / day)}日前`;
-  return d.toLocaleDateString("ja-JP", { month: "numeric", day: "numeric" });
+  // 7日より前は絶対表示。曜日は暦から計算で一意に決まる値（外部データ不要・正確）。
+  return d.toLocaleDateString("ja-JP", {
+    month: "numeric",
+    day: "numeric",
+    weekday: "short",
+  });
 }
 
 export function fullTime(iso: string): string {
@@ -60,6 +65,7 @@ export function fullTime(iso: string): string {
     year: "numeric",
     month: "long",
     day: "numeric",
+    weekday: "short",
     hour: "2-digit",
     minute: "2-digit",
   });

@@ -26,7 +26,7 @@ import type {
 import { contactColorHex } from "@/lib/contact-colors";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n";
-import { avatarColor, initials, relativeTime } from "../helpers";
+import { avatarColor, fullTime, initials, relativeTime } from "../helpers";
 import type { ThreadRow } from "../threadList";
 import {
   Highlighted,
@@ -404,6 +404,7 @@ export function EmailListItem({
             ) : (
               <span
                 key={k}
+                title={fullTime(email.date)}
                 className="w-14 shrink-0 text-right tabular-nums group-hover:hidden"
               >
                 {relativeTime(email.date)}
@@ -644,7 +645,10 @@ export function EmailListItem({
                 </span>
               )}
               {columns.date && (
-                <span className="w-14 shrink-0 text-right tabular-nums">
+                <span
+                  title={fullTime(email.date)}
+                  className="w-14 shrink-0 text-right tabular-nums"
+                >
                   {relativeTime(email.date)}
                 </span>
               )}
