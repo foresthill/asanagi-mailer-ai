@@ -37,7 +37,7 @@ import type {
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n";
 import { isEmailOnTodo } from "@/lib/todo-keys";
-import { avatarColor, initials, relativeTime } from "./helpers";
+import { avatarColor, fullTime, initials, relativeTime } from "./helpers";
 import type { ThreadRow } from "./threadList";
 import type { SearchDigest } from "@/app/api/ai/search-digest/route";
 import { EmailListItem } from "./email-list/EmailListItem";
@@ -1672,7 +1672,10 @@ function ThreadMemberRow({
       {email.hasAttachment && (
         <Paperclip className="size-3 shrink-0 text-fg-subtle" />
       )}
-      <span className="shrink-0 text-[10px] tabular-nums text-fg-subtle">
+      <span
+        title={fullTime(email.date)}
+        className="shrink-0 text-[10px] tabular-nums text-fg-subtle"
+      >
         {relativeTime(email.date)}
       </span>
     </div>

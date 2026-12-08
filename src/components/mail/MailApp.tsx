@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { FolderKanban, ScrollText } from "lucide-react";
+import { FolderKanban, ScrollText, Settings } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type {
   Email,
@@ -2719,6 +2719,16 @@ export function MailApp({
           （クラウド/オンプレの別・到達性をヘルスドットで示す）。 */}
       <div className="flex h-9 shrink-0 items-center justify-end gap-2 border-b border-border px-3">
         <AiStatusChip variant="bar" onOpenSettings={() => setShowSettings(true)} />
+        {/* モデル表示の隣に設定への直行口（左下の歯車と同じ接続設定を開く）。
+            チップは詳細パネル経由だが、ここは1クリックで設定へ＝「右上にも設定を」要望。 */}
+        <button
+          onClick={() => setShowSettings(true)}
+          title={t("settings.aiConnected")}
+          aria-label={t("settings.aiConnected")}
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-fg-subtle transition-colors hover:bg-surface hover:text-fg"
+        >
+          <Settings className="size-4" />
+        </button>
       </div>
       {view === "mail" && tabsEnabled && tabs.length > 0 && (
         <WorkTabStrip
