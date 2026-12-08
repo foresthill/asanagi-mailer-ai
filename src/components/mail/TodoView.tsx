@@ -36,12 +36,22 @@ function toLocalInput(iso?: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+/**
+ * 行バッジの色判定。暦日ベース（上部の集計バッジ countDueBreakdown と同じ軸）。
+ * - overdue(赤): 期限が現在より前＝時刻を過ぎた。当日でも時刻超過ならここ。
+ * - soon(黄): 期限が「今日中（暦日）」かつ未経過。＝当日は黄色。
+ * - later(無印): 期限が明日以降。
+ * 旧実装は「現在から24時間以内」のスライド窓で、明日の午後が黄色・今日の未設定/経過が
+ * 無印になり「前後がおかしい」状態だった（当日という概念が色に出ない）。
+ */
 function dueState(due?: string): "overdue" | "soon" | "later" | "none" {
   if (!due) return "none";
-  const ms = new Date(due).getTime() - Date.now();
-  if (Number.isNaN(ms)) return "none";
-  if (ms < 0) return "overdue";
-  if (ms < 24 * 60 * 60 * 1000) return "soon";
+  const d = new Date(due).getTime();
+  if (Number.isNaN(d)) return "none";
+  if (d < Date.now()) return "overdue";
+  const endOfToday = new Date();
+  endOfToday.setHours(23, 59, 59, 999);
+  if (d <= endOfToday.getTime()) return "soon";
   return "later";
 }
 
