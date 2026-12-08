@@ -27,21 +27,52 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n";
 import { TargetMenu } from "./TargetMenu";
 
-/** ISO → <input type="datetime-local"> value (local time, no seconds). */
-function toLocalInput(iso?: string): string {
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+/** ISO → <input type="date"> value（ローカル暦日, YYYY-MM-DD）。 */
+function toDateVal(iso?: string): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
 }
 
+/** ISO → <input type="time"> value（ローカル時刻, HH:MM）。 */
+function toTimeVal(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+/**
+ * ローカルの日付(YYYY-MM-DD)＋時刻(HH:MM) → ISO。日付が無ければ期限なし(null)。
+ * 日付だけ指定して時刻が空のときは「その日の終わり(23:59)」を既定にする
+ * （＝「今日中」が当日いっぱい soon(黄) のままになり、00:00 で即 overdue 化しない）。
+ */
+function combineDue(dateVal: string, timeVal: string): string | null {
+  if (!dateVal) return null;
+  const dt = new Date(`${dateVal}T${timeVal || "23:59"}`);
+  if (Number.isNaN(dt.getTime())) return null;
+  return dt.toISOString();
+}
+
+/**
+ * 行バッジの色判定。暦日ベース（上部の集計バッジ countDueBreakdown と同じ軸）。
+ * - overdue(赤): 期限が現在より前＝時刻を過ぎた。当日でも時刻超過ならここ。
+ * - soon(黄): 期限が「今日中（暦日）」かつ未経過。＝当日は黄色。
+ * - later(無印): 期限が明日以降。
+ * 旧実装は「現在から24時間以内」のスライド窓で、明日の午後が黄色・今日の未設定/経過が
+ * 無印になり「前後がおかしい」状態だった（当日という概念が色に出ない）。
+ */
 function dueState(due?: string): "overdue" | "soon" | "later" | "none" {
   if (!due) return "none";
-  const ms = new Date(due).getTime() - Date.now();
-  if (Number.isNaN(ms)) return "none";
-  if (ms < 0) return "overdue";
-  if (ms < 24 * 60 * 60 * 1000) return "soon";
+  const d = new Date(due).getTime();
+  if (Number.isNaN(d)) return "none";
+  if (d < Date.now()) return "overdue";
+  const endOfToday = new Date();
+  endOfToday.setHours(23, 59, 59, 999);
+  if (d <= endOfToday.getTime()) return "soon";
   return "later";
 }
 
@@ -308,18 +339,33 @@ export function TodoView({
                       title={t("todo.due")}
                     >
                       <AlarmClock className="size-3 shrink-0" />
+                      {/* 日付と時刻を分離（datetime-local は時刻入力が埋もれるため）。
+                          日付を変えると時刻は現状維持、時刻を変えると日付は現状維持。
+                          日付が空＝期限なし。時刻は日付が入ってから有効。 */}
                       <input
-                        type="datetime-local"
-                        value={toLocalInput(todo.due)}
+                        type="date"
+                        value={toDateVal(todo.due)}
                         onChange={(e) =>
                           onSetDue(
                             todo.id,
-                            e.target.value
-                              ? new Date(e.target.value).toISOString()
-                              : null,
+                            combineDue(e.target.value, toTimeVal(todo.due)),
                           )
                         }
+                        title={t("todo.due")}
                         className="bg-transparent text-[11px] outline-none"
+                      />
+                      <input
+                        type="time"
+                        value={toTimeVal(todo.due)}
+                        disabled={!todo.due}
+                        onChange={(e) =>
+                          onSetDue(
+                            todo.id,
+                            combineDue(toDateVal(todo.due), e.target.value),
+                          )
+                        }
+                        title={t("todo.due")}
+                        className="bg-transparent text-[11px] outline-none disabled:opacity-40"
                       />
                     </span>
                     {/* カレンダー登録: 期限ありのTODOのみ。1件=直接／複数=メニュー。 */}
