@@ -38,6 +38,8 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n";
 import { isEmailOnTodo } from "@/lib/todo-keys";
 import { avatarColor, fullTime, initials, relativeTime } from "./helpers";
+import { useDateAnnotators } from "@/lib/datefmt-prefs";
+import { appendAnnotations } from "@/lib/datefmt/annotator";
 import type { ThreadRow } from "./threadList";
 import type { SearchDigest } from "@/app/api/ai/search-digest/route";
 import { EmailListItem } from "./email-list/EmailListItem";
@@ -1596,6 +1598,7 @@ function ThreadMemberRow({
   onClick: () => void;
 }) {
   const { t } = useI18n();
+  const dateAnnotators = useDateAnnotators();
   const sent = email.state === "sent";
   const name = sent ? t("thread.you") : email.from.name || email.from.email;
   const faceEmail = sent
@@ -1673,7 +1676,12 @@ function ThreadMemberRow({
         <Paperclip className="size-3 shrink-0 text-fg-subtle" />
       )}
       <span
-        title={fullTime(email.date)}
+        title={appendAnnotations(
+          fullTime(email.date),
+          email.date,
+          dateAnnotators,
+          "tooltip",
+        )}
         className="shrink-0 text-[10px] tabular-nums text-fg-subtle"
       >
         {relativeTime(email.date)}

@@ -116,6 +116,7 @@ npm run lint     # ESLint
 - [05 — カレンダー連携（招待メール→会議カード→Googleカレンダー登録）](docs/05-calendar-bridge.md)
 - [06 — PIIマスキング／ローカルNER](docs/06-pii-masking.md)
 - [07 — 外部ツール連携（OpenProject / devlog / Nextcloud / Google カレンダー）](docs/07-integrations.md)
+- [13 — 日付注釈（旧暦・六曜・月齢）と拡張点](docs/13-date-annotations.md)
 
 ## ロードマップ
 
