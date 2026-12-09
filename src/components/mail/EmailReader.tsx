@@ -166,7 +166,7 @@ export function EmailReader({
   /** このメールを Obsidian vault に Markdown ノートとして保存（連携が設定済みのときだけ渡る）。 */
   onSaveToObsidian?: (email: Email) => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const dateAnnotators = useDateAnnotators();
   // Session-sticky preference: rich HTML (default) vs plain text.
   const [textMode, setTextMode] = useState(false);
@@ -727,7 +727,7 @@ export function EmailReader({
                   )}
                 </div>
                 <span className="ml-auto text-xs text-fg-subtle">
-                  {fullTime(email.date)}
+                  {fullTime(email.date, locale)}
                   {(() => {
                     const ann = annotate(email.date, dateAnnotators, "reader");
                     return ann.length > 0 ? (

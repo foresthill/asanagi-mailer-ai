@@ -37,8 +37,14 @@ import type {
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n";
 import { isEmailOnTodo } from "@/lib/todo-keys";
-import { avatarColor, fullTime, initials, relativeTime } from "./helpers";
-import { useDateAnnotators } from "@/lib/datefmt-prefs";
+import {
+  absoluteCompact,
+  avatarColor,
+  fullTime,
+  initials,
+  relativeTime,
+} from "./helpers";
+import { useDateAnnotators, useDateFormatMode } from "@/lib/datefmt-prefs";
 import { appendAnnotations } from "@/lib/datefmt/annotator";
 import type { ThreadRow } from "./threadList";
 import type { SearchDigest } from "@/app/api/ai/search-digest/route";
@@ -1597,8 +1603,9 @@ function ThreadMemberRow({
   onToggleCheck: () => void;
   onClick: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const dateAnnotators = useDateAnnotators();
+  const dateMode = useDateFormatMode();
   const sent = email.state === "sent";
   const name = sent ? t("thread.you") : email.from.name || email.from.email;
   const faceEmail = sent
@@ -1677,14 +1684,16 @@ function ThreadMemberRow({
       )}
       <span
         title={appendAnnotations(
-          fullTime(email.date),
+          fullTime(email.date, locale),
           email.date,
           dateAnnotators,
           "tooltip",
         )}
-        className="shrink-0 text-[10px] tabular-nums text-fg-subtle"
+        className="shrink-0 whitespace-nowrap text-[10px] tabular-nums text-fg-subtle"
       >
-        {relativeTime(email.date)}
+        {dateMode === "absolute"
+          ? absoluteCompact(email.date, locale)
+          : relativeTime(email.date, locale)}
       </span>
     </div>
   );

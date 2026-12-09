@@ -66,5 +66,51 @@ export function useDateAnnotators(): ReadonlySet<string> {
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }
 
+/* ───────────────── 日時の表示形式（相対 / 絶対）───────────────── */
+
+export type DateFormatMode = "relative" | "absolute";
+
+const MODE_KEY = "asanagi:date-format-mode";
+let modeCache: DateFormatMode | null = null;
+const modeListeners = new Set<() => void>();
+
+function readMode(): DateFormatMode {
+  try {
+    return localStorage.getItem(MODE_KEY) === "absolute" ? "absolute" : "relative";
+  } catch {
+    return "relative";
+  }
+}
+
+function getModeSnapshot(): DateFormatMode {
+  if (!modeCache) modeCache = readMode();
+  return modeCache;
+}
+
+// SSR/初回は従来挙動の「相対」。既定が relative なのでハイドレーション不一致は起きない。
+function getModeServerSnapshot(): DateFormatMode {
+  return "relative";
+}
+
+function subscribeMode(cb: () => void): () => void {
+  modeListeners.add(cb);
+  return () => modeListeners.delete(cb);
+}
+
+export function setDateFormatMode(mode: DateFormatMode): void {
+  modeCache = mode;
+  try {
+    localStorage.setItem(MODE_KEY, mode);
+  } catch {
+    /* ignore — the choice still applies for this session */
+  }
+  for (const l of modeListeners) l();
+}
+
+/** React hook: 一覧の日時表示モード（相対/絶対）。 */
+export function useDateFormatMode(): DateFormatMode {
+  return useSyncExternalStore(subscribeMode, getModeSnapshot, getModeServerSnapshot);
+}
+
 export { ANNOTATOR_ORDER };
 export type { AnnotatorId };

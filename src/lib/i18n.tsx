@@ -562,6 +562,11 @@ const ja: Dict = {
   "dateDisplay.moonage": "月齢",
   "dateDisplay.note":
     "対象はおよそ2015〜2040年。国立天文台の暦要項データで検証した計算値です（範囲外は表示しません）。",
+  "dateFormat.title": "一覧の日時表示",
+  "dateFormat.desc":
+    "受信箱などの一覧の日時を、相対（◯時間前・◯日前）か絶対（12/9 18:00）で切り替えます。書式は表示言語に追従します（表示だけ。送信するメールには影響しません）。",
+  "dateFormat.relative": "相対（◯時間前）",
+  "dateFormat.absolute": "絶対（12/9 18:00）",
   "notify.title": "OS通知（期限リマインド）",
   "notify.desc":
     "期限を過ぎた TODO をデスクトップの通知で知らせます（端末内のみ）。ONにすると通知の許可を求めます。macOSの「リマインダー」アプリ登録ではありません。",
@@ -1609,6 +1614,11 @@ const en: Dict = {
   "dateDisplay.moonage": "Moon age",
   "dateDisplay.note":
     "Covers roughly 2015–2040, computed and verified against NAO almanac data (dates outside the range are not annotated).",
+  "dateFormat.title": "Date & time in lists",
+  "dateFormat.desc":
+    "Show list dates as relative (3 hours ago, 6 days ago) or absolute (Dec 9, 18:00). The format follows your display language (display only — outgoing mail is unaffected).",
+  "dateFormat.relative": "Relative (3 hours ago)",
+  "dateFormat.absolute": "Absolute (Dec 9, 18:00)",
   "notify.title": "OS notifications (due reminders)",
   "notify.desc":
     "Notify you on the desktop when a TODO is overdue (this device only). Turning it on asks for notification permission. This is not the macOS Reminders app.",

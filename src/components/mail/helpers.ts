@@ -1,5 +1,6 @@
 import type { UIMessage } from "ai";
 import type { EmailAddress } from "@/lib/types";
+import type { Locale } from "@/lib/i18n";
 import { decodeEntities } from "@/lib/email/encoding";
 
 /**
@@ -42,26 +43,62 @@ export function avatarColor(seed: string): string {
   return `hsl(${h} 52% 58%)`;
 }
 
-export function relativeTime(iso: string): string {
+/** UI 言語 (Locale) → toLocale* 用の BCP-47 タグ。日付の見た目をUI言語に追従させる。 */
+const LOCALE_TAG: Record<Locale, string> = {
+  ja: "ja-JP",
+  en: "en-US",
+  fr: "fr-FR",
+  zh: "zh-CN",
+};
+
+export function relativeTime(iso: string, locale: Locale = "ja"): string {
   const d = new Date(iso);
   const diff = Date.now() - d.getTime();
   const min = 60_000;
   const hr = 60 * min;
   const day = 24 * hr;
-  if (diff < min) return "たった今";
-  if (diff < hr) return `${Math.floor(diff / min)}分前`;
-  if (diff < day) return `${Math.floor(diff / hr)}時間前`;
-  if (diff < 7 * day) return `${Math.floor(diff / day)}日前`;
   // 7日より前は絶対表示。曜日は暦から計算で一意に決まる値（外部データ不要・正確）。
-  return d.toLocaleDateString("ja-JP", {
+  if (diff >= 7 * day) {
+    return d.toLocaleDateString(LOCALE_TAG[locale], {
+      month: "numeric",
+      day: "numeric",
+      weekday: "short",
+    });
+  }
+  // 7日以内は相対表示。日本語は手調整の文言（従来通り）、他ロケールは Intl に委ねる。
+  if (locale === "ja") {
+    if (diff < min) return "たった今";
+    if (diff < hr) return `${Math.floor(diff / min)}分前`;
+    if (diff < day) return `${Math.floor(diff / hr)}時間前`;
+    return `${Math.floor(diff / day)}日前`;
+  }
+  const rtf = new Intl.RelativeTimeFormat(LOCALE_TAG[locale], { numeric: "auto" });
+  if (diff < min) return rtf.format(0, "second");
+  if (diff < hr) return rtf.format(-Math.floor(diff / min), "minute");
+  if (diff < day) return rtf.format(-Math.floor(diff / hr), "hour");
+  return rtf.format(-Math.floor(diff / day), "day");
+}
+
+/**
+ * 絶対表示（コンパクト）: 日付＋時刻。今年は年を省き、昨年以前は年も出す。曜日は付けない。
+ * 相対表示の代わりに一覧で使う（設定で切替）。書式・時刻表記はロケールに追従する。
+ */
+export function absoluteCompact(iso: string, locale: Locale = "ja"): string {
+  const d = new Date(iso);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleString(LOCALE_TAG[locale], {
+    year: sameYear ? undefined : "numeric",
     month: "numeric",
     day: "numeric",
-    weekday: "short",
+    hour: "2-digit",
+    minute: "2-digit",
   });
 }
 
-export function fullTime(iso: string): string {
-  return new Date(iso).toLocaleString("ja-JP", {
+// 既定 locale は "ja"。compose.ts（送信メールの引用見出し）は locale を渡さないので
+// 従来どおり ja-JP 固定の出力になり、送信メール本文は変わらない。
+export function fullTime(iso: string, locale: Locale = "ja"): string {
+  return new Date(iso).toLocaleString(LOCALE_TAG[locale], {
     year: "numeric",
     month: "long",
     day: "numeric",

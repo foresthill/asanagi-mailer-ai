@@ -26,8 +26,14 @@ import type {
 import { contactColorHex } from "@/lib/contact-colors";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n";
-import { avatarColor, fullTime, initials, relativeTime } from "../helpers";
-import { useDateAnnotators } from "@/lib/datefmt-prefs";
+import {
+  absoluteCompact,
+  avatarColor,
+  fullTime,
+  initials,
+  relativeTime,
+} from "../helpers";
+import { useDateAnnotators, useDateFormatMode } from "@/lib/datefmt-prefs";
 import { appendAnnotations } from "@/lib/datefmt/annotator";
 import type { ThreadRow } from "../threadList";
 import {
@@ -177,8 +183,9 @@ export function EmailListItem({
   /** TODO 追加/解除（連携が有効なときだけ渡る）。 */
   onToggleTodo?: () => void;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const dateAnnotators = useDateAnnotators();
+  const dateMode = useDateFormatMode();
   const { email, count, participants, unread, starred, threadTotal } = row;
   // Badge shows the TRUE conversation size (cache, cross-folder) = what inline
   // expansion reveals, so the number and the unfolded rows always agree.
@@ -408,14 +415,19 @@ export function EmailListItem({
               <span
                 key={k}
                 title={appendAnnotations(
-                  fullTime(email.date),
+                  fullTime(email.date, locale),
                   email.date,
                   dateAnnotators,
                   "tooltip",
                 )}
-                className="w-14 shrink-0 text-right tabular-nums group-hover:hidden"
+                className={cn(
+                  "shrink-0 text-right tabular-nums group-hover:hidden",
+                  dateMode === "absolute" ? "whitespace-nowrap" : "w-14",
+                )}
               >
-                {relativeTime(email.date)}
+                {dateMode === "absolute"
+                  ? absoluteCompact(email.date, locale)
+                  : relativeTime(email.date, locale)}
               </span>
             ),
           )}
@@ -654,10 +666,15 @@ export function EmailListItem({
               )}
               {columns.date && (
                 <span
-                  title={fullTime(email.date)}
-                  className="w-14 shrink-0 text-right tabular-nums"
+                  title={fullTime(email.date, locale)}
+                  className={cn(
+                    "shrink-0 text-right tabular-nums",
+                    dateMode === "absolute" ? "whitespace-nowrap" : "w-14",
+                  )}
                 >
-                  {relativeTime(email.date)}
+                  {dateMode === "absolute"
+                    ? absoluteCompact(email.date, locale)
+                    : relativeTime(email.date, locale)}
                 </span>
               )}
             </span>
