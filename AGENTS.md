@@ -30,6 +30,7 @@ AIネイティブなメールクライアント（local-first）。設計の正�
 - スター: フォルダではなく**フラグ**（`FolderView = MailboxState | "starred"`）。サーバ正本は Gmail `STARRED` / IMAP `\Flagged`（[docs/04 §2.5](docs/04-threads-and-organization.md)）。
 - ローカルキャッシュ: `lib/db.ts`（**node:sqlite**・ビルトイン。better-sqlite3 等のネイティブ依存を足さない）。write-through＋プロバイダ障害時フォールバック。保持上限は各アカウント直近5,000通。
 - 永続化: 設定・予約・学習シグナル=ローカルJSON（`lib/store.ts`）、メールキャッシュ・**重要度判定ログ（judgments＝教師データ）**=SQLite（`lib/db.ts`）。仕分けレビューの設計は [docs/02 §8.1](docs/02-importance-triage-learning.md)。
+- 日付注釈（旧暦/六曜/月齢）: 表示専用の拡張点 `lib/datefmt`。注釈は `(iso)=>string|null` の純関数（データアクセス無し＝local-firstを壊せない「最初のプラグインの形」・外部コード読込はしない）。旧暦は生成時に国立天文台データで検証した静的テーブル（`lunar-table.json`・2015–2040）を実行時lookupするだけ（天文計算は `scripts/gen-lunar-table.mjs` に隔離）。**送信メール本文には適用しない**（引用見出しの `compose.ts` / `fullTime` は素のまま）。設計は [docs/13](docs/13-date-annotations.md)。
 
 ## 開発の進め方（このリポジトリの合意）
 
