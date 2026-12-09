@@ -40,6 +40,8 @@ import type {
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n";
+import { useDateAnnotators } from "@/lib/datefmt-prefs";
+import { annotate } from "@/lib/datefmt/annotator";
 import {
   avatarColor,
   displayName,
@@ -165,6 +167,7 @@ export function EmailReader({
   onSaveToObsidian?: (email: Email) => void;
 }) {
   const { t } = useI18n();
+  const dateAnnotators = useDateAnnotators();
   // Session-sticky preference: rich HTML (default) vs plain text.
   const [textMode, setTextMode] = useState(false);
   // 全画面（画面共有向け）＋本文の文字サイズ拡大。
@@ -725,6 +728,12 @@ export function EmailReader({
                 </div>
                 <span className="ml-auto text-xs text-fg-subtle">
                   {fullTime(email.date)}
+                  {(() => {
+                    const ann = annotate(email.date, dateAnnotators, "reader");
+                    return ann.length > 0 ? (
+                      <span className="ml-1.5">{ann.join(" ・ ")}</span>
+                    ) : null;
+                  })()}
                 </span>
               </div>
 

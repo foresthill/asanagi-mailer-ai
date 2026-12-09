@@ -554,6 +554,14 @@ const ja: Dict = {
     "本文中のメールアドレス・電話番号・クレジットカード番号・12桁番号・郵便番号を端末内で ",
   "conn.pii.note.b":
     " 等に置換してからAIへ送り、AIの出力では原文に復元します（可逆なので品質への影響は最小）。人名・社名のマスキングは下の設定で追加できます。",
+  "dateDisplay.title": "日付の表示（旧暦・六曜・月齢）",
+  "dateDisplay.desc":
+    "メール本文の日付やマウスを乗せたときに、旧暦などを添えて表示します（表示だけ。送信するメールには影響しません）。",
+  "dateDisplay.lunar": "旧暦",
+  "dateDisplay.rokuyo": "六曜（大安・友引など）",
+  "dateDisplay.moonage": "月齢",
+  "dateDisplay.note":
+    "対象はおよそ2015〜2040年。国立天文台の暦要項データで検証した計算値です（範囲外は表示しません）。",
   "notify.title": "OS通知（期限リマインド）",
   "notify.desc":
     "期限を過ぎた TODO をデスクトップの通知で知らせます（端末内のみ）。ONにすると通知の許可を求めます。macOSの「リマインダー」アプリ登録ではありません。",
@@ -1593,6 +1601,14 @@ const en: Dict = {
     "Email addresses, phone numbers, credit-card numbers, 12-digit numbers and postal codes in the body are replaced on-device with ",
   "conn.pii.note.b":
     " etc. before being sent to the AI, and restored to the original in the AI's output (reversible, so quality impact is minimal). Masking of names and company names can be added below.",
+  "dateDisplay.title": "Date display (lunar calendar, rokuyō, moon age)",
+  "dateDisplay.desc":
+    "Shows the Japanese lunar date and more next to mail dates and on hover (display only — outgoing mail is unaffected).",
+  "dateDisplay.lunar": "Lunar calendar (旧暦)",
+  "dateDisplay.rokuyo": "Rokuyō (大安 / 友引 …)",
+  "dateDisplay.moonage": "Moon age",
+  "dateDisplay.note":
+    "Covers roughly 2015–2040, computed and verified against NAO almanac data (dates outside the range are not annotated).",
   "notify.title": "OS notifications (due reminders)",
   "notify.desc":
     "Notify you on the desktop when a TODO is overdue (this device only). Turning it on asks for notification permission. This is not the macOS Reminders app.",

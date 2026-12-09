@@ -27,6 +27,8 @@ import { contactColorHex } from "@/lib/contact-colors";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/lib/i18n";
 import { avatarColor, fullTime, initials, relativeTime } from "../helpers";
+import { useDateAnnotators } from "@/lib/datefmt-prefs";
+import { appendAnnotations } from "@/lib/datefmt/annotator";
 import type { ThreadRow } from "../threadList";
 import {
   Highlighted,
@@ -176,6 +178,7 @@ export function EmailListItem({
   onToggleTodo?: () => void;
 }) {
   const { t } = useI18n();
+  const dateAnnotators = useDateAnnotators();
   const { email, count, participants, unread, starred, threadTotal } = row;
   // Badge shows the TRUE conversation size (cache, cross-folder) = what inline
   // expansion reveals, so the number and the unfolded rows always agree.
@@ -404,7 +407,12 @@ export function EmailListItem({
             ) : (
               <span
                 key={k}
-                title={fullTime(email.date)}
+                title={appendAnnotations(
+                  fullTime(email.date),
+                  email.date,
+                  dateAnnotators,
+                  "tooltip",
+                )}
                 className="w-14 shrink-0 text-right tabular-nums group-hover:hidden"
               >
                 {relativeTime(email.date)}

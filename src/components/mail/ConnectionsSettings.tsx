@@ -38,6 +38,7 @@ import { NextcloudSection } from "./NextcloudSection";
 import { ObsidianSection } from "./ObsidianSection";
 import { TeamRulesSection } from "./TeamRulesSection";
 import { DownloadSection } from "./DownloadSection";
+import { DateDisplaySection } from "./DateDisplaySection";
 import { JevPlayground } from "./JevPlayground";
 import { AI_STATUS_REFRESH_EVENT } from "./AiStatusChip";
 
@@ -1058,6 +1059,8 @@ export function ConnectionsSettings({
             <MailNotifySection />
 
             <DownloadSection />
+
+            <DateDisplaySection />
 
             <AiUsageSection />
 
