@@ -528,7 +528,7 @@ export function ThreadView({
                   className="flex shrink-0 items-center gap-1"
                 >
                   <span className="text-xs text-fg-subtle">
-                    {fullTime(m.date)}
+                    {fullTime(m.date, locale)}
                   </span>
                   <ChevronDown
                     className={cn(
