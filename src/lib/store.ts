@@ -870,7 +870,12 @@ export async function recordSweepAction(
   await writeJson(SWEEP_ACTIONS, all);
 }
 
-/** Learned disposal for this sender (sender wins over domain); undefined = unknown. */
+/** Learned disposal for this sender (sender wins over domain); undefined = unknown.
+ *  Domain-level generalization applies to **trash only** (spam domains), matching
+ *  recordSweepAction which only ever writes a domain row for trash. A single
+ *  colleague archived must never auto-archive the whole company domain — that
+ *  buried important senders in the same domain (実害あり). This also neutralizes any
+ *  legacy `domain×archive` rows left in the store by older code. */
 export function guessSweepAction(
   fromEmail: string,
   all: SweepActionSignal[],
@@ -880,7 +885,8 @@ export function guessSweepAction(
     (s) => s.kind === "sender" && s.pattern === fromEmail,
   );
   if (sender) return sender.action;
-  return all.find((s) => s.kind === "domain" && s.pattern === domain)?.action;
+  const dom = all.find((s) => s.kind === "domain" && s.pattern === domain);
+  return dom?.action === "trash" ? "trash" : undefined;
 }
 
 /** A fast, non-AI heuristic guess using learned signals only. */

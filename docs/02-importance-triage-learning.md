@@ -199,6 +199,15 @@ N件の新フィードバックごとに、LLMで履歴を要約し**自然言�
 - **既定アーカイブを是正**: 重要度「低」かつ処分未学習の送信者を `?? "archive"` で既定アーカイブしていたのを `?? "keep"`（受信トレイに残す）に変更。低＝優先度が低いだけで「消す」ではない。明示的な archive/trash ルールがある送信者は従来どおり従う。
 - 既存ルール(`sweep-actions.json`)の解釈・適用(`guessSweepAction`: sender > domain)は不変。これらは「今後の学習」を保守的にするもので、既にアーカイブ済みのメールは戻さない。
 
+### 8.3 実装メモ（2026-12-11 追記 — セーフ送信者を sweep の allow-list に＋旧 domain×archive の無効化）
+
+8.2 の後も **最重要の取引先が sweep で自動アーカイブされる**事象が再発した。原因は2つ:
+
+- **残骸**: 8.2 の `recordSweepAction` 修正（archive は sender 単位）後も、**旧コードが作った `domain×archive` 行が `sweep-actions.json` に残存**しており、`guessSweepAction` がドメイン一致で `archive` を返し続けていた。→ `guessSweepAction` を**ドメイン一般化は `trash` のときだけ**に変更（`domain×archive` は無視）。既存の残骸行もこれで無害化される。コードの正は `lib/store.ts guessSweepAction`。
+- **allow-list 不在**: sweep ルートが `safe-senders.json`（「問題無し」で学習した相手）を**参照していなかった**ため、セーフ送信者でも archive/trash 候補になっていた。→ `api/ai/sweep` で**セーフ送信者は判定・AI にかけず `keep` 固定**（ユーザーの明示的な allow-list として機能）。コードの正は `api/ai/sweep/route.ts`。
+
+方針: **重要な相手は「消す」のではなく「目立たせる」**（将来: Rules で重要送信者を一覧ハイライト＝色付け。VIP ビュー `FolderView="vip"` の延長）。sweep は保守側（迷ったら keep）に徹する。
+
 ## 9. 受け入れ基準
 
 - [ ] 仕分け画面で「メール／理由／👍👎」が一覧表示される
