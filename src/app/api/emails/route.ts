@@ -183,12 +183,11 @@ export async function GET(req: Request) {
           }
           upsertEmails(a.key, live); // write-through (raw provider ids)
           // Sent: drop optimistic `pending:` copies now that the real server
-          // copy (same message_id) is in — avoids showing the sent mail twice.
+          // copy is in — avoids showing the sent mail twice. Matches by
+          // message_id OR by recipients+subject+time (some SMTP servers rewrite
+          // the Message-ID, so message_id alone left phantoms behind).
           if (mbox === "sent") {
-            prunePendingSent(
-              a.key,
-              live.map((e) => e.messageId ?? "").filter(Boolean),
-            );
+            prunePendingSent(a.key);
           }
           // Merge the local cache so inbox mail older than the provider's fetch
           // window (Gmail newest-50) stays visible. Live is authoritative for

@@ -428,17 +428,96 @@ export function removeCached(account: string, id: string): void {
   getDb().prepare("DELETE FROM messages WHERE account = ? AND id = ?").run(account, id);
 }
 
-/** Drop optimistic `pending:` sent rows whose real server copy (same message_id)
- *  has now arrived, so 送信済み doesn't show the just-sent mail twice. */
-export function prunePendingSent(account: string, messageIds: string[]): void {
-  const ids = messageIds.filter(Boolean);
-  if (!ids.length) return;
-  const placeholders = ids.map(() => "?").join(",");
-  getDb()
+/** Normalize a to_json recipients blob to a stable, order-independent key:
+ *  lowercased addresses, sorted, comma-joined. Used to match an optimistic
+ *  `pending:` sent row against its real server copy when message_id can't. */
+function recipientKey(toJson: string | null): string {
+  try {
+    const arr = JSON.parse(toJson || "[]") as { email?: string }[];
+    return arr
+      .map((a) => (a.email || "").trim().toLowerCase())
+      .filter(Boolean)
+      .sort()
+      .join(",");
+  } catch {
+    return "";
+  }
+}
+
+/** Window (ms) within which an optimistic `pending:` row and the real server
+ *  copy of the SAME send are considered the same mail. The optimistic row is
+ *  written right after SMTP returns; the server copy's Date header is the send
+ *  time — a few seconds apart. 10 min is a generous, safe margin. */
+const PENDING_MATCH_WINDOW_MS = 10 * 60_000;
+
+/** Drop optimistic `pending:` sent rows once the real server copy has arrived,
+ *  so 送信済み doesn't show the just-sent mail twice.
+ *
+ *  Matches by message_id first. But some SMTP servers (e.g. lolipop) REWRITE the
+ *  Message-ID on send, so the server copy's message_id never equals the optimistic
+ *  one and the phantom lingered forever (we found 100+ orphaned `pending:` rows).
+ *  So also drop a pending row when a real (non-`pending:`) sent copy exists for the
+ *  same recipients + subject within a short time window. Only `pending:` rows are
+ *  ever deleted — a genuinely unsynced send (no real copy yet) is kept, so no sent
+ *  record is ever lost; a user's intentional duplicate (two real copies) is kept
+ *  too, since we never delete a real server row. */
+export function prunePendingSent(account: string): void {
+  const db = getDb();
+  const pend = db
     .prepare(
-      `DELETE FROM messages WHERE account = ? AND id LIKE 'pending:%' AND message_id IN (${placeholders})`,
+      "SELECT id, message_id, subject, to_json, date FROM messages WHERE account = ? AND state = 'sent' AND id LIKE 'pending:%'",
     )
-    .run(account, ...ids);
+    .all(account) as {
+    id: string;
+    message_id: string | null;
+    subject: string | null;
+    to_json: string | null;
+    date: string | null;
+  }[];
+  if (!pend.length) return;
+  const real = db
+    .prepare(
+      "SELECT message_id, subject, to_json, date FROM messages WHERE account = ? AND state = 'sent' AND id NOT LIKE 'pending:%'",
+    )
+    .all(account) as {
+    message_id: string | null;
+    subject: string | null;
+    to_json: string | null;
+    date: string | null;
+  }[];
+  if (!real.length) return;
+
+  const realMsgIds = new Set(real.map((r) => r.message_id).filter(Boolean));
+  // Index real copies by (recipients \u0000 subject) → send timestamps.
+  const realSig = new Map<string, number[]>();
+  for (const r of real) {
+    const t = r.date ? Date.parse(r.date) : NaN;
+    if (Number.isNaN(t)) continue;
+    const key = recipientKey(r.to_json) + "\u0000" + (r.subject || "");
+    const list = realSig.get(key);
+    if (list) list.push(t);
+    else realSig.set(key, [t]);
+  }
+
+  const victims: string[] = [];
+  for (const p of pend) {
+    if (p.message_id && realMsgIds.has(p.message_id)) {
+      victims.push(p.id); // fast path: a real copy carries the same message_id
+      continue;
+    }
+    const pt = p.date ? Date.parse(p.date) : NaN;
+    if (Number.isNaN(pt)) continue;
+    const key = recipientKey(p.to_json) + "\u0000" + (p.subject || "");
+    const times = realSig.get(key);
+    if (times?.some((t) => Math.abs(t - pt) <= PENDING_MATCH_WINDOW_MS)) {
+      victims.push(p.id); // server rewrote message_id, but same recipients+subject+time
+    }
+  }
+  if (!victims.length) return;
+  const placeholders = victims.map(() => "?").join(",");
+  db.prepare(
+    `DELETE FROM messages WHERE account = ? AND id IN (${placeholders})`,
+  ).run(account, ...victims);
 }
 
 /**
