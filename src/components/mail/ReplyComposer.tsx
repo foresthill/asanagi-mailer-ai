@@ -1320,6 +1320,10 @@ export function ReplyComposer({
     !generating &&
     !busy &&
     !reviewing &&
+    // 転送の添付バイト取得中は送らせない。AI転送は generating で足止めされる間に
+    // 取得が終わるので添付が載るが、普通転送には足止めが無く、宛先を入れて即送信
+    // すると取得前に送って添付が黙って落ちていた（AI転送だけ添付が付く不具合）。
+    !attaching &&
     !!effectiveBody.trim() &&
     // 件名は空でも送信可（メールの標準）。宛先と本文があれば送れる。
     looksLikeAddressList(recipients.to);
@@ -1331,6 +1335,9 @@ export function ReplyComposer({
     !generating &&
     !busy &&
     !reviewing &&
+    // 添付取得中の下書き保存も止める。途中保存すると添付の無い転送下書きになり、
+    // 再開時も添付が欠けたまま（同じ黙って落ちる問題）。取得は数秒で終わる。
+    !attaching &&
     (!!effectiveBody.trim() || !!subject.trim() || !!recipients.to.trim());
 
   return (
