@@ -11,6 +11,7 @@ import {
   getSweptIds,
   guessFromSignals,
   guessSweepAction,
+  listSafeSenders,
   listSignals,
   listSweepActions,
 } from "@/lib/store";
@@ -94,10 +95,30 @@ export async function POST(req: Request) {
   const signals = await listSignals();
   // 過去に実際に選んだ処分（archive / trash）。無い送信者だけ archive を既定に。
   const sweepActions = await listSweepActions();
+  // セーフ送信者（「問題無し」で学習した相手）は朝の一凪で絶対に片付けない。
+  // ＝ユーザーの明示的な allow-list。これが無いと「1人をアーカイブ→会社ドメイン
+  // 全体を学習」等で重要な相手が受信トレイから消える事故が起きていた（実害あり）。
+  const safe = await listSafeSenders();
+  const isSafe = (email: string): boolean => {
+    const domain = email.includes("@") ? email.split("@")[1] : "";
+    return safe.senders.has(email) || (!!domain && safe.domains.has(domain));
+  };
   const items: SweepItem[] = [];
   const undecided: Email[] = [];
 
   for (const e of fresh.slice(0, 100)) {
+    if (isSafe(e.from.email)) {
+      // セーフ送信者 → 判定・AI にかけず keep 固定（archive/trash 候補にしない）。
+      items.push({
+        id: e.id,
+        ...disp(e),
+        action: "keep",
+        reason: "セーフ送信者（仕分け対象外）",
+        source: "learned",
+        confidence: 1,
+      });
+      continue;
+    }
     const learned = guessFromSignals(e.from.email, signals);
     if (learned === "low") {
       // 実際に選んだ処分があればそれに従う。無ければ既定は keep（受信トレイに残す）。
