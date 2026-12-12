@@ -438,6 +438,51 @@ const TOAST_JS: &str = r#"(function(){
   el._t = setTimeout(function(){ if(el&&el.parentNode) el.parentNode.removeChild(el); }, 9000);
 })();"#;
 
+/// Update-download progress toast with a real bar (the "seekbar" users asked
+/// for): a labeled track whose fill width follows the download percent. Reuses
+/// one element (id `asanagi-update-progress`), separate from the plain toast, so
+/// repeated calls animate the same bar instead of stacking. `pct` is 0..=100.
+fn notify_web_progress(handle: &tauri::AppHandle, label: &str, pct: u8) {
+    let Some(win) = handle.get_webview_window("main") else {
+        return;
+    };
+    let txt = serde_json::to_string(label).unwrap_or_else(|_| "\"\"".into());
+    let js = PROGRESS_JS
+        .replace("__LABEL__", &txt)
+        .replace("__PCT__", &pct.min(100).to_string());
+    let _ = win.eval(&js);
+}
+
+/// Remove the progress bar (download finished or failed). Safe if absent.
+fn clear_web_progress(handle: &tauri::AppHandle) {
+    if let Some(win) = handle.get_webview_window("main") {
+        let _ = win.eval(
+            "(function(){var e=document.getElementById('asanagi-update-progress');if(e&&e.parentNode)e.parentNode.removeChild(e);})();",
+        );
+    }
+}
+
+/// Progress toast injected by `notify_web_progress`: a label line above a track
+/// with a fill whose width = percent. Reuses the element so updates animate.
+const PROGRESS_JS: &str = r#"(function(){
+  var label = __LABEL__;
+  var pct = __PCT__;
+  var id = 'asanagi-update-progress';
+  var el = document.getElementById(id);
+  if(!el){
+    el = document.createElement('div');
+    el.id = id;
+    el.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:2147483647;width:min(90vw,360px);padding:.7rem 1.1rem;border-radius:.6rem;background:rgba(20,20,20,.92);color:#fff;font:14px/1.5 system-ui,-apple-system,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.3)';
+    var t = document.createElement('div'); t.className='asanagi-up-label'; t.style.cssText='margin-bottom:.5rem;white-space:pre-wrap;word-break:break-word';
+    var track = document.createElement('div'); track.style.cssText='height:6px;border-radius:999px;background:rgba(255,255,255,.2);overflow:hidden';
+    var fill = document.createElement('div'); fill.className='asanagi-up-fill'; fill.style.cssText='height:100%;width:0%;border-radius:999px;background:#4da3ff;transition:width .2s ease';
+    track.appendChild(fill); el.appendChild(t); el.appendChild(track);
+    (document.body||document.documentElement).appendChild(el);
+  }
+  el.querySelector('.asanagi-up-label').textContent = label;
+  el.querySelector('.asanagi-up-fill').style.width = pct + '%';
+})();"#;
+
 /// Native OS dialog for update *results* — unlike `notify_web` (a toast injected
 /// into the web UI), this is visible even when the web UI failed to load (the
 /// exact case the user hit while updating FROM a broken build). Non-blocking.
@@ -555,13 +600,54 @@ fn confirm_and_install(
             let h2 = h.clone();
             let newv = new.clone();
             tauri::async_runtime::spawn(async move {
-                notify_web(
+                // Show the bar at 0% up front so the user sees it start even
+                // before the first chunk lands (the download used to look stuck
+                // because progress was discarded and only a static toast showed).
+                notify_web_progress(
                     &h2,
-                    &format!("新しいバージョン {newv} をダウンロードしています…"),
+                    &format!("新しいバージョン {newv} をダウンロード中… 0%"),
+                    0,
                 );
-                match update.download_and_install(|_chunk, _total| {}, || {}).await {
+                // Accumulate bytes across chunks and update the bar, but only when
+                // the integer percent changes (≤100 evals total — no spamming the
+                // WebView). content_length is None for a chunked/unknown response:
+                // then we show downloaded MB without a percent and leave the bar.
+                let hp = h2.clone();
+                let newvp = newv.clone();
+                let mut downloaded: u64 = 0;
+                let mut last_pct: i32 = -1;
+                let on_chunk = move |chunk: usize, total: Option<u64>| {
+                    downloaded += chunk as u64;
+                    let mb_d = downloaded as f64 / 1_048_576.0;
+                    match total {
+                        Some(total) if total > 0 => {
+                            let pct = ((downloaded.saturating_mul(100)) / total).min(100) as i32;
+                            if pct != last_pct {
+                                last_pct = pct;
+                                let mb_t = total as f64 / 1_048_576.0;
+                                notify_web_progress(
+                                    &hp,
+                                    &format!(
+                                        "新しいバージョン {newvp} をダウンロード中… {pct}%（{mb_d:.1}/{mb_t:.1} MB）"
+                                    ),
+                                    pct as u8,
+                                );
+                            }
+                        }
+                        _ => {
+                            // Unknown total: update the label text with MB only.
+                            notify_web_progress(
+                                &hp,
+                                &format!("新しいバージョン {newvp} をダウンロード中…（{mb_d:.1} MB）"),
+                                0,
+                            );
+                        }
+                    }
+                };
+                match update.download_and_install(on_chunk, || {}).await {
                     Ok(_) => {
                         log::info!("manual update installed; prompting restart");
+                        clear_web_progress(&h2);
                         notify_web(
                             &h2,
                             &format!("バージョン {newv} をダウンロードしました。"),
@@ -571,6 +657,7 @@ fn confirm_and_install(
                     }
                     Err(e) => {
                         log::warn!("manual update install failed: {e}");
+                        clear_web_progress(&h2);
                         let m = "更新のダウンロードに失敗しました。時間をおいて再度お試しください。";
                         notify_web(&h2, m);
                         notify_native(&h2, "アップデート", m);
