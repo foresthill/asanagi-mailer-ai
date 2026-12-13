@@ -108,6 +108,12 @@ npx tauri build              # OSに応じた .app/.dmg / .AppImage/.deb / .msi 
 - **Linux**: **AppImage** が単一ファイルで配りやすい（当面の本命配布形態）。deb も可。
 - **Windows**: NSIS/MSI。WebView2 未導入環境向けにブートストラップ同梱オプションあり。
 
+## WKWebView（macOS配布アプリ）の描画注意
+
+- **`backdrop-filter`/`backdrop-blur` は使わない（配布アプリでは無効化している）**。WebKit はページ上に backdrop-filter が1つでもあると合成の高速経路が崩れ、無関係な再描画（本文入力中のキャレット描画など）まで重くなる。実害: 「本文を打つともたつく／文章長に無関係／dev(Chrome)では起きず配布アプリだけ」。
+- 対策: 描画前スクリプト（`layout.tsx`）が Tauri 検出時に `<html data-app="desktop">` を付与し、`globals.css` の `html[data-app="desktop"] [class*="backdrop-blur"]{backdrop-filter:none}` で配布アプリだけ blur を外す（web/dev は維持）。新たに blur 系を足すときは `data-app=desktop` 下での重さに注意。
+- 関連既知事項: contenteditable は自動補正OFF必須、IME変換中は再レンダしない（`DraftEditor`/`RichEditor`）。
+
 ## 現状の検証状況（正直な区分）
 
 - ✅ **standalone サーバ単体起動**（:3199 で HTTP 200・Next 16）… 確認済。
