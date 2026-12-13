@@ -102,6 +102,8 @@ npx tauri build              # OSに応じた .app/.dmg / .AppImage/.deb / .msi 
    ```
    devDep に `@tauri-apps/plugin-updater` / `@tauri-apps/plugin-process` を追加。UI はサイドバーに「アップデートを確認」ボタン、または起動時チェックを推奨。
 
+   実装（現状）: 更新確認は Rust 側（`src-tauri/src/lib.rs`）。ヘルプメニューの手動確認は現在/最新バージョンを提示→同意後にダウンロードし、**ダウンロード進捗をトーストの進捗バー（%＋MB）で表示**（`download_and_install` の進捗コールバックを `notify_web_progress` に接続）。完了で「再起動」/「あとで」を提示。起動時のサイレント更新はメール閲覧を妨げないよう無通知のまま（進捗バーは出さない）。
+
 ## OS別の配布メモ
 
 - **macOS**: Apple Developer 証明書で `codesign` ＋ notarization しないと Gatekeeper 警告。updater は署名済みバンドル前提。
