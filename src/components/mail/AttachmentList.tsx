@@ -25,6 +25,21 @@ function fmtSize(bytes?: number): string {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 }
 
+/** Build the zip's default filename from the mail subject (editable later in the
+ *  native Save dialog). Strips characters illegal in filenames, collapses
+ *  whitespace and caps the length; falls back to「添付ファイル」when the subject is
+ *  empty or sanitizes to nothing. No extension here — the caller adds `.zip`. */
+function zipBaseName(subject?: string): string {
+  const cleaned = (subject ?? "")
+    // Illegal on Windows/macOS filesystems, plus control chars.
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 80)
+    .trim();
+  return cleaned || "添付ファイル";
+}
+
 /** Make a filename unique within a set (for the zip): `name.ext` → `name (2).ext`. */
 function uniqueName(name: string, used: Map<string, number>): string {
   const base = name || "attachment";
@@ -46,10 +61,14 @@ function uniqueName(name: string, used: Map<string, number>): string {
 export function AttachmentList({
   emailId,
   attachments,
+  subject,
   bare,
 }: {
   emailId: string;
   attachments: Attachment[];
+  /** Mail subject — used as the default zip filename (still editable in the
+   *  Save dialog). Falls back to「添付ファイル」when empty. */
+  subject?: string;
   /** Drop the outer card (margin/border/bg) — for use inside a popover. */
   bare?: boolean;
 }) {
@@ -154,7 +173,9 @@ export function AttachmentList({
         return;
       }
       const zipBlob = await zip.generateAsync({ type: "blob" });
-      if (await saveBlob(zipBlob, "添付ファイル.zip")) toast(`${added}件をzipにまとめました`);
+      // Default the zip name to the mail subject (editable in the Save dialog).
+      if (await saveBlob(zipBlob, `${zipBaseName(subject)}.zip`))
+        toast(`${added}件をzipにまとめました`);
       if (failed.length) alert(`一部の添付を取得できませんでした:\n${failed.join("\n")}`);
     } catch (e) {
       alert(e instanceof Error ? e.message : "zipの作成に失敗しました");

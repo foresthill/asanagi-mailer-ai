@@ -606,6 +606,7 @@ export function ThreadView({
                     <AttachmentList
                       emailId={m.id}
                       attachments={full.attachments}
+                      subject={m.subject}
                     />
                   ) : m.hasAttachment ? (
                     <div className="mt-3 flex items-center gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-fg-muted">
