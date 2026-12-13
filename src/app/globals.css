@@ -186,6 +186,17 @@ body {
   animation: fade-in 0.18s ease-out;
 }
 
+/* WKWebView（配布デスクトップアプリ）対策: backdrop-filter はページ上に1つでも
+   あると WebKit の合成高速経路が崩れ、無関係な再描画（本文入力中のキャレット描画
+   など）まで重くなる。Chrome/dev は GPU で安いのでそのまま、配布アプリ(data-app=
+   desktop)でだけ blur を外す。対象ヘッダ等の背景は bg-surface/90〜95 で実質不透明
+   なので、見た目はほぼ変わらない。原因仮説: 本文入力が「配布アプリだけ・文章長に
+   無関係・毎キー」もたつく症状と一致（dev=Chromeでは再現せず）。 */
+html[data-app="desktop"] [class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 /* 本文ペインの「取得中」インジケータ（EmailReader 上端の不定長バー）。
    旧本文は出したまま、再取得中であることだけを示す。 */
 @keyframes reader-indeterminate {
