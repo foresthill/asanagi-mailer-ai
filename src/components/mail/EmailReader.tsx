@@ -766,6 +766,7 @@ export function EmailReader({
                   <AttachmentList
                     emailId={email.id}
                     attachments={email.attachments}
+                    subject={email.subject}
                   />
                 ) : email.hasAttachment ? (
                   <div className="mt-5 flex items-center gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-fg-muted">
