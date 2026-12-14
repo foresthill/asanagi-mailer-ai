@@ -115,8 +115,7 @@ npx tauri build              # OSに応じた .app/.dmg / .AppImage/.deb / .msi 
 - **`backdrop-filter`/`backdrop-blur` は使わない（配布アプリでは無効化している）**。WebKit はページ上に backdrop-filter が1つでもあると合成の高速経路が崩れ、無関係な再描画（本文入力中のキャレット描画など）まで重くなる。実害: 「本文を打つともたつく／文章長に無関係／dev(Chrome)では起きず配布アプリだけ」。
 - 対策: 描画前スクリプト（`layout.tsx`）が Tauri 検出時に `<html data-app="desktop">` を付与し、`globals.css` の `html[data-app="desktop"] [class*="backdrop-blur"]{backdrop-filter:none}` で配布アプリだけ blur を外す（web/dev は維持）。新たに blur 系を足すときは `data-app=desktop` 下での重さに注意。
 - 関連既知事項: contenteditable は自動補正OFF必須、IME変換中は再レンダしない（`DraftEditor`/`RichEditor`）。
-
-## 現状の検証状況（正直な区分）
+- **入力もたつきの実機計測HUD（`PerfHud.tsx`・普段OFF）**。`Ctrl+Alt+P` でトグル（dev/配布アプリ共通・localStorage `asanagi:perfhud` に保持）。表示: `in→frame`(input→次フレームのms)／`worst frame`(直近2秒のフレーム間隔max=カクつき)／`longtask`(対応環境のみ)。**dev(Chrome)で再現しない症状を配布アプリ(WKWebView)で測るため**に同梱。読み方: longtask大ならJS（再描画）が重い、worst frame大だがlongtask小ならレンダ/合成が重い。OFF時は計測もリスナも動かさない（コストゼロ）。
 
 - ✅ **standalone サーバ単体起動**（:3199 で HTTP 200・Next 16）… 確認済。
 - ✅ **Rust 配線**（updater ＋ サーバ起動 ＋ navigate）… `cargo check` 通過（エラー0）。
