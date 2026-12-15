@@ -62,6 +62,13 @@ interface Thread {
 - **Gmail**: ネイティブ `threadId` ＋ `users.threads.get` のサーバサイドスレッド（設計どおり）。
 - **IMAP**: `threadId` = **References チェーンの先頭（会話のルート Message-ID）** ?? In-Reply-To ?? 自身の Message-ID。mailparser で References を解析し、山括弧の有無を正規化して比較する。フルJWZ（件名フォールバック・孤児結合）は未実装の簡易版だが、準拠クライアント同士なら任意の深さで同一ルートに解決される。会話の取得はローカルキャッシュ横断（受信箱＋送信箱＋アーカイブ）。
 
+**会話取得は cache と live を「マージ」する（置換しない）＝2026-12-15 実装メモ**
+- `MailApp` は `/api/threads/{key}?cached=1`（cachedThread）で即描画し、続けて `/api/threads/{key}`（live）で再検証する。この2つを**置換ではなく union**する（`mergeThreadMessages`・account+Message-ID キー・live 優先で状態更新・cache 固有メンバーは保持・日時昇順）。
+  - 理由: IMAP の `provider.thread()` は **References ルート1つ**でサーバ検索するため、(a)同一会話が複数 thread_id に分裂したときの別ルート配下、(b)サーバ検索が拾い損ねたアーカイブ通、を live が返さないことがある。従来の「live で置換」だと**キャッシュには在るのに会話から消える**（実害: 受信箱に残っている重要メールが会話ビューに出ない）。マージなら失わない。
+- `cachedThread` の件数上限は 300（超過時は **newest を残す** `slice(-cap)`）。従来 `slice(0,50)`＝古い側50件を残して新着を捨てており、51通超の会話で直近の最重要メールが落ちていた。メール会話は最新こそ要るので newest を残す。
+- `ThreadView` は会話内にアーカイブ済み/ゴミ箱のメールも混在表示し、各カードに **state バッジ**（「アーカイブ済み」「ゴミ箱」）を出す。受信トレイに無いだけで会話の一部なので、どの通がどの状態か一目で分かるようにする。
+- 既知の残課題: 同一会話が複数 thread_id に**分裂**しているケースの横断統合（別ルート配下を1会話に束ねる）は未対応。本修正は「開いた主スレッドのキャッシュメンバーを live 置換で失わない」を担保するもの。
+
 **スレッドへの参加（送信側）— ここが落とし穴だった**
 - **Gmail はヘッダだけではスレッド化されない**。`messages.send` のリクエストに `threadId` を明示し、かつ In-Reply-To/References ヘッダと件名一致（Re: 維持）の3点が揃って初めて既存スレッドに入る（[公式](https://developers.google.com/workspace/gmail/api/guides/threads)）。`OutgoingMessage.threadId` で返信元の threadId を送信リクエストまで貫通させている。
 - **IMAP** 送信時は References の**先頭に会話ルートの Message-ID** を置く（`<root> <parent>` の順）。これでどの深さの返信も同じルートに解決される。threadId が uid フォールバック（`@` を含まない）の場合は References に入れない。
