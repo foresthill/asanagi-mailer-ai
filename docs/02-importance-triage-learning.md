@@ -208,6 +208,15 @@ N件の新フィードバックごとに、LLMで履歴を要約し**自然言�
 
 方針: **重要な相手は「消す」のではなく「目立たせる」**（将来: Rules で重要送信者を一覧ハイライト＝色付け。VIP ビュー `FolderView="vip"` の延長）。sweep は保守側（迷ったら keep）に徹する。
 
+### 8.4 実装メモ（2026-12-15 追記 — セーフ送信者を「学習ルールの絶対allow-list」にし再汚染を断つ）
+
+8.3 の後も **保護リストに入れた相手の archive ルールが `sweep-actions.json` に戻ってくる**（「ルールを削除」しても再発する）事象が続いた。真因は **学習の書き込み口 `recordSweepAction` が safe-sender を除外していなかった**こと：手動アーカイブや一凪の「適用」が learn 経路（`api/sweep/learn`）から無条件に archive ルールを再学習するため、allow-list に入れても次のアーカイブで復活していた。8.3 は「一凪が safe を keep 固定」まで（＝読み取り側）で、**書き込み側と既存ルール除去**が欠けていた。是正（コードの正は `lib/store.ts`）:
+
+- **learn ガード**: `recordSweepAction` で safe-sender（sender/domain一致）には archive/trash を**一切記録しない**。sweep ルール唯一の書込口なので全呼出し（learn／apply）を一括で止める。
+- **遡及クリア**: `recordSafeSender` が safe 登録時に `dropSweepActionsFor` でその送信者/ドメインの既存ルールを剥がす。
+- **自己修復**: `reconcileSweepActionsWithSafe` を朝の一凪で毎回実行し、safe な送信者・safe ドメイン・domain が safe な sender を対象にした学習ルールを purge。**既存の汚染を手動削除なしで恒久的に解消**（allow-list を学習ルールより常に優先）。実データ検証で、保護ドメイン（自社・重要取引先・gmail）の archive ルールのみが除去され、迷惑メール系ルールは保持されることを確認。
+- 注意: これは**今後の自動アーカイブ**を止めるもの。既にアーカイブ済みのメールは戻さない（別途・会話表示側の課題として扱う）。
+
 ## 9. 受け入れ基準
 
 - [ ] 仕分け画面で「メール／理由／👍👎」が一覧表示される
