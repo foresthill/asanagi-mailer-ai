@@ -371,17 +371,25 @@ export function threadCounts(account: string, threadIds: string[]): Map<string, 
 export function cachedThread(account: string, threadId: string): Email[] {
   const rows = getDb()
     .prepare(
-      // 生の上限は余裕を持たせ（重複行で埋まるため）、畳んだ後に 50 件へ切る。
+      // 生の上限は余裕を持たせ（重複行で埋まるため）、畳んだ後に上限へ切る。
       // LIMIT を dedup 前に効かせると、重複だらけのスレッドで生50行が数通に畳まれ、
       // 会話バッジ(threadCounts=distinct)と表示数がズレる（＝この修正で判明した実バグ）。
-      "SELECT * FROM messages WHERE account = ? AND thread_id = ? ORDER BY date ASC LIMIT 500",
+      "SELECT * FROM messages WHERE account = ? AND thread_id = ? ORDER BY date ASC LIMIT 1000",
     )
     .all(account, threadId) as Record<string, unknown>[];
   // 同一 message_id の重複行（別UID / 複数フォルダ）を1通に畳んでから返す。
   // IMAP では provider.thread が無く常にここを通るので、スレッド展開の
-  // 「同じメールが3通」はここで解消される。表示は会話サイズと揃えて 50 件まで。
-  return dedupeByMessageId(rows.map(rowToEmail)).slice(0, 50);
+  // 「同じメールが3通」はここで解消される。
+  const all = dedupeByMessageId(rows.map(rowToEmail));
+  // 上限超のときは「最新側」を残す（slice(0,N)＝古い50件を残して新着を捨てると、
+  // 直近の最重要メールが会話から消える実バグになっていた。メールの会話では最新こそ
+  // 要るので newest を残す）。通常の会話は上限内なので全件そのまま。
+  return all.length > THREAD_CACHE_CAP ? all.slice(-THREAD_CACHE_CAP) : all;
 }
+
+/** Cap on messages returned for one cached conversation. Large so normal threads
+ *  return whole; when exceeded we keep the NEWEST (slice(-cap)), never the oldest. */
+const THREAD_CACHE_CAP = 300;
 
 /** Keep the cache in sync with provider-side mutations (read/move). */
 export function updateCached(
