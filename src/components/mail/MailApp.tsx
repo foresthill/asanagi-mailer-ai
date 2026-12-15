@@ -1317,10 +1317,16 @@ export function MailApp({
   // folder/account the user has since switched to.
   const listReq = useRef(0);
   const loadList = useCallback(
-    async (f: FolderView, acct: string) => {
+    async (f: FolderView, acct: string, opts?: { silent?: boolean }) => {
       const token = ++listReq.current;
-      setLoading(true);
-      setRefreshing(true);
+      // silent＝一覧を「待たせずに」裏で最新化する更新（タブから戻った／ウィンドウ
+      // 再フォーカス等）。スピナー/リフレッシュ表示を出さず、キャッシュ即描画→ライブ
+      // 差し替えだけを行う。一覧はタブ非依存の共有ビューなので、ユーザーを待たせずに
+      // 常に最新であるべき、という原則（ユーザー指摘 2026-12-16）。
+      if (!opts?.silent) {
+        setLoading(true);
+        setRefreshing(true);
+      }
       const apply = (data: { emails?: Email[]; accounts?: AccountInfo[] }) => {
         if (token !== listReq.current) return; // superseded
         const list: Email[] = data.emails ?? [];
@@ -1349,7 +1355,7 @@ export function MailApp({
           if (token !== listReq.current) return;
           if (cdata && (cdata.emails ?? []).length) {
             apply(cdata);
-            setLoading(false); // content is on screen; revalidate quietly
+            if (!opts?.silent) setLoading(false); // content is on screen; revalidate quietly
           }
         } catch {
           /* cache is best-effort; fall through to live */
@@ -1369,7 +1375,7 @@ export function MailApp({
       } catch {
         /* network/parse failure → keep what's shown; the next load retries */
       } finally {
-        if (token === listReq.current) {
+        if (token === listReq.current && !opts?.silent) {
           setLoading(false);
           setRefreshing(false); // live revalidation done
         }
@@ -1394,7 +1400,7 @@ export function MailApp({
   useEffect(() => {
     const listFront = activeId === null && view === "mail" && !showSettings && !showSweep;
     if (listFront && !wasListFront.current) {
-      loadList(folderRef.current, accountRef.current);
+      loadList(folderRef.current, accountRef.current, { silent: true });
     }
     wasListFront.current = listFront;
   }, [activeId, view, showSettings, showSweep, loadList]);
@@ -1405,7 +1411,7 @@ export function MailApp({
     const revalidate = () => {
       if (document.visibilityState !== "visible") return;
       if (view !== "mail" || showSettings || showSweep) return;
-      loadList(folderRef.current, accountRef.current);
+      loadList(folderRef.current, accountRef.current, { silent: true });
     };
     window.addEventListener("focus", revalidate);
     document.addEventListener("visibilitychange", revalidate);
