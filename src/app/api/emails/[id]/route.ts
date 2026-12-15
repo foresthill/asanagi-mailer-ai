@@ -137,6 +137,7 @@ export async function PATCH(
     read?: boolean;
     starred?: boolean;
     importanceFeedback?: { importance: Importance; fromEmail: string };
+    repliedImportant?: { fromEmail: string };
     reportSpam?: { fromEmail: string };
     markSafe?: { fromEmail: string };
   };
@@ -179,6 +180,18 @@ export async function PATCH(
           /* judgment log may not exist yet — feedback itself still applies */
         }
       }
+    }
+    if (body.repliedImportant?.fromEmail) {
+      // 返信＝「この相手は重要」の暗黙シグナル。返信元を学習（重要度 high）。
+      // sender 単位のみ（domain に一般化しない＝共有ドメインの過剰昇格を避ける）。
+      // judgment verdict は付けない（自動エントリで仕分けレビューを汚さない）。
+      await recordImportanceFeedback(
+        body.repliedImportant.fromEmail,
+        "high",
+        undefined,
+        new Date(),
+        { senderOnly: true },
+      );
     }
     if (body.reportSpam) {
       // 迷惑メール報告: この差出人/ドメインを危険として学習（以降 detectThreat が

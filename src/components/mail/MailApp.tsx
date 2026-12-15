@@ -61,6 +61,7 @@ import {
   threadTodoId,
 } from "@/lib/todo-keys";
 import { getSweepAutoMode, sweepAutoAllowed } from "@/lib/sweep-prefs";
+import { getArchiveOnReply } from "@/lib/reply-prefs";
 import {
   fireNotification,
   getMailNotify,
@@ -2466,11 +2467,23 @@ export function MailApp({
     const fromDraft = init.draftId != null;
     const src = init.source;
     closeTab(tab.id);
-    if (wasReply && src && src.state === "inbox") {
-      // Send & archive — keep the inbox clean (replies only; not forward/new).
-      // learn:false — 返信に伴うアーカイブは「受信箱を片付ける」操作であって、
-      // 「この相手をアーカイブ学習せよ」ではない。学習させると、よく返信する
-      // 重要な相手ほど自動アーカイブ対象になってしまう（本末転倒）。
+    // 返信＝「この相手は重要」の暗黙シグナル。アーカイブするか否かに関わらず、
+    // 返信した相手の重要度を high として学習する（sender 単位・domain には一般化
+    // しない）。これが「返信した相手ほど目立つ」挙動の土台（ユーザー方針 2026-12-15）。
+    if (wasReply && src?.from?.email) {
+      void fetch(`/api/emails/${encodeURIComponent(src.id)}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          repliedImportant: { fromEmail: src.from.email },
+        }),
+      }).catch(() => {});
+    }
+    // 「送信してアーカイブ」は既定 OFF（設定で ON にできる）。ON のときだけ返信元を
+    // アーカイブ（受信トレイを片付ける）。learn:false＝アーカイブ学習はしない
+    // （上の repliedImportant が正のシグナルを担当。アーカイブは「片付け」であって
+    // 「この相手をアーカイブ学習せよ」ではない）。
+    if (wasReply && src && src.state === "inbox" && getArchiveOnReply()) {
       mutateState(
         [src.id],
         "archived",

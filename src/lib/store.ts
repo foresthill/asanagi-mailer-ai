@@ -670,6 +670,7 @@ export async function recordImportanceFeedback(
   importance: Importance,
   projectKey?: string,
   now = new Date(),
+  opts?: { senderOnly?: boolean },
 ): Promise<void> {
   const signals = await listSignals();
   const domain = fromEmail.includes("@") ? fromEmail.split("@")[1] : "";
@@ -708,7 +709,11 @@ export async function recordImportanceFeedback(
     upsert(projectKey, "project");
   } else {
     upsert(fromEmail, "sender");
-    upsert(domain, "domain");
+    // senderOnly=ドメインには一般化しない。暗黙の正シグナル（返信＝重要）では、
+    // 1通の相手に返信しただけで gmail.com など共有ドメイン全体を「重要」に昇格させ
+    // ないため（sweep の domain 過剰一般化と同型の罠を避ける）。明示フィードバックは
+    // 従来どおり sender+domain を学習する。
+    if (!opts?.senderOnly) upsert(domain, "domain");
   }
   await writeJson(SIGNALS, signals);
 }
