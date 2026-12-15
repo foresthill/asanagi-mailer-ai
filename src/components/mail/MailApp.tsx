@@ -1968,7 +1968,12 @@ export function MailApp({
   // Thread-unit by default: a conversation row carries every member id, so
   // archiving a row clears the whole conversation (docs/04 §1.4).
   const mutateState = useCallback(
-    async (ids: string[], state: MailboxState, label: string) => {
+    async (
+      ids: string[],
+      state: MailboxState,
+      label: string,
+      opts?: { learn?: boolean },
+    ) => {
       const set = new Set(ids);
       setEmails((list) => list.filter((e) => !set.has(e.id)));
       // 検索結果はフォルダ横断で表示したまま（受信箱のように除去しない）ので、
@@ -2005,7 +2010,11 @@ export function MailApp({
       // の操作が今まで学習に反映されていなかった）。ゴミ箱=「低＋ゴミ箱行き」、
       // アーカイブ=「アーカイブ行き」（重要度は変えない＝対応済みの重要メールを
       // 誤って低にしない）。並行PATCHの競合を避けるため1リクエストにまとめる。
-      if (state === "archived" || state === "trashed") {
+      // ただし opts.learn===false の呼び出し（送信後の「送信してアーカイブ」等）は
+      // 学習させない: 返信は「この相手は重要」の証であって「この相手をアーカイブ
+      // せよ」の指示ではない。返信のたびにアーカイブ学習すると、よく返信する最重要の
+      // 相手ほど自動アーカイブ対象になる本末転倒が起きる（実害・ユーザー指摘2026-12-15）。
+      if ((opts?.learn ?? true) && (state === "archived" || state === "trashed")) {
         const senders = [
           ...new Set(
             ids
@@ -2430,12 +2439,16 @@ export function MailApp({
     closeTab(tab.id);
     if (wasReply && src && src.state === "inbox") {
       // Send & archive — keep the inbox clean (replies only; not forward/new).
+      // learn:false — 返信に伴うアーカイブは「受信箱を片付ける」操作であって、
+      // 「この相手をアーカイブ学習せよ」ではない。学習させると、よく返信する
+      // 重要な相手ほど自動アーカイブ対象になってしまう（本末転倒）。
       mutateState(
         [src.id],
         "archived",
         kind === "sent"
           ? "送信してアーカイブしました"
           : "予約してアーカイブしました",
+        { learn: false },
       );
     } else {
       showToast(kind === "sent" ? "送信しました" : "予約しました");
