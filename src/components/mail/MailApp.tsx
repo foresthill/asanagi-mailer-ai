@@ -195,6 +195,17 @@ export function MailApp({
   useEffect(() => {
     emailsRef.current = emails;
   }, [emails]);
+  // Current folder/account, mirrored for effects that must re-fetch the list
+  // WITHOUT re-running whenever folder/account change (that path is already
+  // covered by the [folder, account] effect). Used by the "revalidate on return
+  // to the list / on window focus" effects below so they fire only on their own
+  // trigger and read the live folder/account from here.
+  const folderRef = useRef(folder);
+  const accountRef = useRef(account);
+  useEffect(() => {
+    folderRef.current = folder;
+    accountRef.current = account;
+  }, [folder, account]);
   // Mirror of the loaded conversation, so selectEmail can repaint instantly from
   // an already-loaded thread member (same-thread tab switch) without waiting for
   // a cache round-trip (otherwise the previous mail — the 検索結果 — lingers).
@@ -1373,6 +1384,36 @@ export function MailApp({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     loadList(folder, account);
   }, [folder, account, loadList]);
+
+  // 一覧に戻ってきたら新着を取りに行く。一覧はタブの背後で常にマウントされているが、
+  // 自動取得は上の [folder, account] 変更時だけだったため、タブで作業している間に
+  // 届いたメールが反映されず「別タブを開き直すまで古いまま」になっていた（ユーザー
+  // 指摘 2026-12-15）。全タブを閉じて一覧が前面に出た瞬間(activeId→null)に再検証。
+  // タブ間の切替(activeId: A→B)や、フォルダ変更(上の効果が担当)では走らせない。
+  const wasListFront = useRef(activeId === null);
+  useEffect(() => {
+    const listFront = activeId === null && view === "mail" && !showSettings && !showSweep;
+    if (listFront && !wasListFront.current) {
+      loadList(folderRef.current, accountRef.current);
+    }
+    wasListFront.current = listFront;
+  }, [activeId, view, showSettings, showSweep, loadList]);
+
+  // ウィンドウ/タブに戻ってきたときも新着を取りに行く（別アプリから戻った・配布アプリを
+  // 再フォーカスした、等）。メール画面を見ている間だけ（設定/一凪オーバーレイ中は除く）。
+  useEffect(() => {
+    const revalidate = () => {
+      if (document.visibilityState !== "visible") return;
+      if (view !== "mail" || showSettings || showSweep) return;
+      loadList(folderRef.current, accountRef.current);
+    };
+    window.addEventListener("focus", revalidate);
+    document.addEventListener("visibilitychange", revalidate);
+    return () => {
+      window.removeEventListener("focus", revalidate);
+      document.removeEventListener("visibilitychange", revalidate);
+    };
+  }, [view, showSettings, showSweep, loadList]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- async count fetch
