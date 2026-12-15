@@ -14,6 +14,7 @@ import {
   listSafeSenders,
   listSignals,
   listSweepActions,
+  reconcileSweepActionsWithSafe,
 } from "@/lib/store";
 import { heuristicImportance } from "@/lib/importance";
 import { isJevEnabled, jevSweep } from "@/lib/ai/jev";
@@ -93,6 +94,10 @@ export async function POST(req: Request) {
   if (!fresh.length) return NextResponse.json({ items: [], allReviewed: true });
 
   const signals = await listSignals();
+  // 既存の汚染を自己修復: safe-sender を対象にした学習ルール（旧コードや、保護前に
+  // 憶えた archive ルール）を毎回ここで purge する。allow-list を学習ルールより
+  // 常に優先させ、「重要な相手が繰り返し消える」を手動削除なしで断つ。
+  await reconcileSweepActionsWithSafe();
   // 過去に実際に選んだ処分（archive / trash）。無い送信者だけ archive を既定に。
   const sweepActions = await listSweepActions();
   // セーフ送信者（「問題無し」で学習した相手）は朝の一凪で絶対に片付けない。

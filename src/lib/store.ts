@@ -808,6 +808,11 @@ export async function recordSafeSender(
       r.pattern !== addr && r.pattern !== fromEmail && r.pattern !== domain,
   );
   if (kept.length !== threat.length) await writeJson(THREAT_SENDERS, kept);
+
+  // Marking safe is retroactive: drop any learned archive/trash rule for this
+  // sender (and its domain) so protection also undoes past pollution. Without
+  // this, a stale rule lingers after the sender is protected.
+  await dropSweepActionsFor(addr);
 }
 
 // ---------------------------------------------------------------------------
@@ -838,6 +843,23 @@ export async function recordSweepAction(
   action: SweepLearnAction,
   now = new Date(),
 ): Promise<void> {
+  // Safe-senders are a HARD allow-list: never learn a disposal rule for them.
+  // Without this, archiving one of their mails (manually or via the sweep
+  // "apply") silently re-learns the very archive rule the allow-list exists to
+  // prevent — so "delete the rule" never sticks and an important sender keeps
+  // getting an archive rule re-added (実害: 重要な相手が繰り返し消える). The
+  // single write path for sweep rules is here, so guarding here covers every
+  // caller (learn route・apply).
+  const safe = await listSafeSenders();
+  const addrLc = fromEmail.toLowerCase();
+  const domLc = addrLc.includes("@") ? addrLc.split("@")[1] : "";
+  if (
+    safe.senders.has(fromEmail) ||
+    safe.senders.has(addrLc) ||
+    (domLc && safe.domains.has(domLc))
+  ) {
+    return;
+  }
   const all = await listSweepActions();
   const domain = fromEmail.includes("@") ? fromEmail.split("@")[1] : "";
   const upsert = (pattern: string, kind: SweepActionSignal["kind"]) => {
@@ -868,6 +890,46 @@ export async function recordSweepAction(
   // archive は sender 単位に留める。
   if (action === "trash") upsert(domain, "domain");
   await writeJson(SWEEP_ACTIONS, all);
+}
+
+/** Drop any learned archive/trash rule for this sender and its domain. Used when
+ *  a sender is marked safe, so the allow-list also clears past pollution. */
+export async function dropSweepActionsFor(fromEmail: string): Promise<number> {
+  const addr = fromEmail.toLowerCase();
+  const domain = addr.includes("@") ? addr.split("@")[1] : "";
+  const all = await listSweepActions();
+  const kept = all.filter(
+    (s) =>
+      !(s.kind === "sender" && s.pattern.toLowerCase() === addr) &&
+      !(s.kind === "domain" && !!domain && s.pattern.toLowerCase() === domain),
+  );
+  if (kept.length !== all.length) await writeJson(SWEEP_ACTIONS, kept);
+  return all.length - kept.length;
+}
+
+/** Purge every learned disposal rule that targets a current safe-sender — by
+ *  exact sender, by safe domain, or a sender whose domain is safe. Run on each
+ *  sweep so pre-existing pollution self-heals with no manual deletion (the
+ *  allow-list becomes authoritative over learned rules, permanently). Returns
+ *  how many rules were removed. */
+export async function reconcileSweepActionsWithSafe(): Promise<number> {
+  const safe = await listSafeSenders();
+  if (!safe.senders.size && !safe.domains.size) return 0;
+  const safeSender = (p: string) =>
+    safe.senders.has(p) || safe.senders.has(p.toLowerCase());
+  const safeDomain = (d: string) =>
+    !!d && (safe.domains.has(d) || safe.domains.has(d.toLowerCase()));
+  const all = await listSweepActions();
+  const kept = all.filter((s) => {
+    if (s.kind === "domain") return !safeDomain(s.pattern);
+    // sender rule: drop if the sender itself is safe, or its domain is safe.
+    const dom = s.pattern.includes("@")
+      ? s.pattern.split("@")[1].toLowerCase()
+      : "";
+    return !safeSender(s.pattern) && !safeDomain(dom);
+  });
+  if (kept.length !== all.length) await writeJson(SWEEP_ACTIONS, kept);
+  return all.length - kept.length;
 }
 
 /** Learned disposal for this sender (sender wins over domain); undefined = unknown.
