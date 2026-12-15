@@ -485,6 +485,25 @@ export function ThreadView({
                           自分
                         </span>
                       )}
+                      {/* この会話にアーカイブ済み/ゴミ箱のメールも混在して出す
+                          （受信トレイに無いだけで会話の一部）。どの通がどの状態か
+                          一目で分かるようにバッジで示す。 */}
+                      {m.state === "archived" && (
+                        <span
+                          title="アーカイブ済み（受信トレイには表示されません）"
+                          className="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[10px] font-semibold text-fg-subtle"
+                        >
+                          アーカイブ済み
+                        </span>
+                      )}
+                      {m.state === "trashed" && (
+                        <span
+                          title="ゴミ箱にあります"
+                          className="shrink-0 rounded-md border border-border px-1.5 py-0.5 text-[10px] font-semibold text-high"
+                        >
+                          ゴミ箱
+                        </span>
+                      )}
                     </span>
                     {m.to.length > 0 && (
                       <span

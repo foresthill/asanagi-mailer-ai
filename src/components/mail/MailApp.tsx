@@ -129,6 +129,27 @@ function tabTitleForEmail(e: Email): string {
   return e.subject?.trim() || e.from?.name || e.from?.email || "メール";
 }
 
+/**
+ * Union two renderings of the same conversation (cache paint + live revalidate)
+ * so no message is lost. The live IMAP thread() matches one References root, so
+ * it can MISS members the local cache holds (shattered sub-roots, an archived
+ * copy the server search skipped). Replacing with live would make those vanish
+ * from the conversation even though they're real; merging keeps them.
+ *
+ * Keyed by account+Message-ID (fallback id). The LIVE copy wins on overlap — it
+ * carries the freshest folder/read state — while cache-only messages are kept.
+ * Returned oldest-first (the order ThreadView renders).
+ */
+function mergeThreadMessages(cache: Email[], live: Email[]): Email[] {
+  const keyOf = (m: Email) => `${m.account ?? ""}\n${m.messageId || m.id}`;
+  const byKey = new Map<string, Email>();
+  for (const m of cache) byKey.set(keyOf(m), m);
+  for (const m of live) byKey.set(keyOf(m), m); // live overrides cache on overlap
+  return [...byKey.values()].sort(
+    (a, b) => +new Date(a.date) - +new Date(b.date),
+  );
+}
+
 export function MailApp({
   aiConfigured,
   emailConfigured,
@@ -1783,22 +1804,30 @@ export function MailApp({
     }
     const key = encodeURIComponent(keyStr);
     // 1) Cache-first paint — the conversation shows immediately.
+    let cacheMsgs: Email[] = [];
     try {
       const cdata = await fetch(`/api/threads/${key}?cached=1`).then((r) =>
         r.json(),
       );
-      if (token === threadToken.current && cdata.messages?.length) {
-        setThread(cdata.messages);
+      if (cdata.messages?.length) cacheMsgs = cdata.messages as Email[];
+      if (token === threadToken.current && cacheMsgs.length) {
+        setThread(cacheMsgs);
       }
     } catch {
       /* cache is best-effort — fall through to live */
     }
-    // 2) Revalidate live (server-side threading / freshest state) and replace.
+    // 2) Revalidate live (server-side threading / freshest state), then MERGE
+    //    with the cache — don't REPLACE. The live IMAP thread() matches by a
+    //    single References root, so a shattered conversation (members under a
+    //    different root) or an archived member the server search misses would
+    //    VANISH if we replaced. Union keeps every message we already have while
+    //    the live copy refreshes state/read where they overlap. (実害: 受信箱に
+    //    残っている重要メールが会話ビューから消える。)
     try {
       const res = await fetch(`/api/threads/${key}`);
       const data = await res.json();
       if (token === threadToken.current && data.messages)
-        setThread(data.messages);
+        setThread(mergeThreadMessages(cacheMsgs, data.messages as Email[]));
     } catch {
       /* thread view is progressive enhancement */
     }
