@@ -18,7 +18,6 @@ import {
   setSweepAutoMode,
   type SweepAutoMode,
 } from "@/lib/sweep-prefs";
-import { getArchiveOnReply, setArchiveOnReply } from "@/lib/reply-prefs";
 import {
   getOsNotify,
   setOsNotify,
@@ -1055,8 +1054,6 @@ export function ConnectionsSettings({
             <div className="flex min-w-0 flex-col gap-4">
             <SweepAutoSection />
 
-            <ReplyArchiveSection />
-
             <NotifySection />
 
             <MailNotifySection />
@@ -1231,37 +1228,6 @@ function SweepAutoSection() {
           <option value="always">{t("conn.sweep.always")}</option>
         </select>
       </span>
-    </div>
-  );
-}
-
-/**
- * 「送信してアーカイブ」トグル（返信を送ったら元メールを受信トレイから片付ける）。
- * 既定 OFF。端末ごとの運用スタイルの好みなので localStorage（@/lib/reply-prefs）。
- * なお返信した相手を「重要」と学習する挙動はこの設定と独立（常に行う）。
- */
-function ReplyArchiveSection() {
-  const { t } = useI18n();
-  const [on, setOn] = useState<boolean>(getArchiveOnReply);
-  return (
-    <div className="flex items-start gap-2 rounded-xl border border-border bg-bg px-3 py-2.5">
-      <label className="flex items-start gap-2">
-        <input
-          type="checkbox"
-          checked={on}
-          onChange={(e) => {
-            setArchiveOnReply(e.target.checked);
-            setOn(e.target.checked);
-          }}
-          className="mt-0.5 size-4 accent-[var(--accent,#6d5ae6)]"
-        />
-        <span className="flex flex-col gap-0.5 text-xs">
-          <span className="font-medium">{t("conn.replyArchive.title")}</span>
-          <span className="text-[11px] leading-relaxed text-fg-subtle">
-            {t("conn.replyArchive.desc")}
-          </span>
-        </span>
-      </label>
     </div>
   );
 }

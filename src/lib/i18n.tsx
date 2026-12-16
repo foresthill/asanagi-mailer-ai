@@ -590,9 +590,6 @@ const ja: Dict = {
   "conn.sweep.off": "表示しない",
   "conn.sweep.morning": "朝だけ（4:00〜11:00）",
   "conn.sweep.always": "常に（12時間に1回）",
-  "conn.replyArchive.title": "送信してアーカイブ",
-  "conn.replyArchive.desc":
-    "返信を送ったら、元のメールを受信トレイから自動でアーカイブ（片付け）します。既定はオフ。オフでもオンでも、返信した相手は「重要」として学習します（アーカイブ対象としては学習しません）。",
   "conn.ner.title": "人名・社名もマスク（ローカルNER・実験的）",
   "conn.ner.note.a": "端末内のAIモデルで本文中の人名・会社名を検出し ",
   "conn.ner.note.b":
@@ -1645,9 +1642,6 @@ const en: Dict = {
   "conn.sweep.off": "Off",
   "conn.sweep.morning": "Morning only (4:00–11:00)",
   "conn.sweep.always": "Always (once per 12h)",
-  "conn.replyArchive.title": "Archive on reply",
-  "conn.replyArchive.desc":
-    "After you send a reply, archive the original message out of the inbox. Off by default. Either way, the person you replied to is learned as important (never learned as something to archive).",
   "conn.ner.title": "Also mask names & companies (local NER, experimental)",
   "conn.ner.note.a":
     "An on-device AI model detects personal and company names in the body and replaces them with ",
@@ -2763,9 +2757,6 @@ const fr: Dict = {
   "conn.sweep.off": "Désactivé",
   "conn.sweep.morning": "Le matin seulement (4:00–11:00)",
   "conn.sweep.always": "Toujours (une fois / 12 h)",
-  "conn.replyArchive.title": "Archiver après réponse",
-  "conn.replyArchive.desc":
-    "Après l'envoi d'une réponse, archiver le message d'origine hors de la boîte de réception. Désactivé par défaut. Dans tous les cas, la personne à qui vous répondez est apprise comme importante (jamais comme à archiver).",
   "conn.ner.title":
     "Masquer aussi noms et entreprises (NER local, expérimental)",
   "conn.ner.note.a":
@@ -3860,9 +3851,6 @@ const zh: Dict = {
   "conn.sweep.off": "关闭",
   "conn.sweep.morning": "仅早晨（4:00–11:00）",
   "conn.sweep.always": "始终（每 12 小时一次）",
-  "conn.replyArchive.title": "回复后归档",
-  "conn.replyArchive.desc":
-    "发送回复后，将原邮件从收件箱归档。默认关闭。无论开关与否，都会把你回复的对象学习为“重要”（绝不会学习为需归档对象）。",
   "conn.ner.title": "同时脱敏姓名・公司名（本地 NER，实验性）",
   "conn.ner.note.a": "用本机 AI 模型检测正文中的人名与公司名，替换为 ",
   "conn.ner.note.b": " 后再发送给 AI（输出中还原）。完全本地、不外发。",
