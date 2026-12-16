@@ -848,6 +848,13 @@ export async function recordSweepAction(
   action: SweepLearnAction,
   now = new Date(),
 ): Promise<void> {
+  // 自動アーカイブ学習は撤去（ユーザー方針 2026-12-16:「アーカイブしたら今後も
+  // アーカイブする」は不要）。アーカイブは「この1通を今すぐ片付ける」だけの手動
+  // 操作に戻し、送信者の処分ルールとしては一切学習しない。これで「返信・手動
+  // アーカイブのたびに相手が受信トレイから消える」が構造的に起きなくなる。重要な
+  // 相手は color Rules（連絡先ラベル）で目立たせる方針。学習するのは迷惑メール
+  // (trash) のみ。
+  if (action !== "trash") return;
   // Safe-senders are a HARD allow-list: never learn a disposal rule for them.
   // Without this, archiving one of their mails (manually or via the sweep
   // "apply") silently re-learns the very archive rule the allow-list exists to

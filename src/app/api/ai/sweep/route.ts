@@ -60,6 +60,19 @@ function disp(e: Email) {
   return { subject: e.subject, fromName: e.from.name, fromEmail: e.from.email };
 }
 
+// 自動アーカイブ撤去（ユーザー方針 2026-12-16）: 朝の一凪は archive を一切「提案」
+// しない。既存の学習ルール・AI・簡易判定のどれが archive を出しても、返す直前に
+// ここで keep へ倒す。これで過去に溜まった archive ルール（送信者単位の汚染）も
+// 無力化され、「重要な相手が勝手に受信トレイから消える」が根絶される。残すのは
+// 迷惑メール(trash)の提案のみ。重要な人は color Rules で目立たせる。
+function noAutoArchive(items: SweepItem[]): SweepItem[] {
+  return items.map((it) =>
+    it.action === "archive"
+      ? { ...it, action: "keep" as const, reason: "受信トレイに残す" }
+      : it,
+  );
+}
+
 function heuristicItem(e: Email): SweepItem {
   const imp = heuristicImportance(e);
   return {
@@ -197,7 +210,7 @@ export async function POST(req: Request) {
         prompt: `[jev systemOne] ${undecided.length} items (disposition + importance)`,
         response: "(per-item typed answers)",
       });
-      return NextResponse.json({ items, ai: true });
+      return NextResponse.json({ items: noAutoArchive(items), ai: true });
     } catch (err) {
       console.warn(
         "[sweep] Jev フォールバック:",
@@ -210,7 +223,7 @@ export async function POST(req: Request) {
   if (!cfg.configured || undecided.length === 0) {
     // No AI key → keyword heuristic only (free).
     for (const e of undecided) items.push(heuristicItem(e));
-    return NextResponse.json({ items, ai: cfg.configured });
+    return NextResponse.json({ items: noAutoArchive(items), ai: cfg.configured });
   }
 
   try {
@@ -279,7 +292,7 @@ export async function POST(req: Request) {
         source: "ai",
       });
     });
-    return NextResponse.json({ items, ai: true });
+    return NextResponse.json({ items: noAutoArchive(items), ai: true });
   } catch (err) {
     // AI失敗（クレジット切れ等）でも止めない: 無料のキーワード判定で続行する。
     // 全体を500で落とすと「朝の一掃」自体が使えなくなるため。
@@ -291,7 +304,7 @@ export async function POST(req: Request) {
     );
     for (const e of undecided) items.push(heuristicItem(e));
     return NextResponse.json({
-      items,
+      items: noAutoArchive(items),
       ai: false,
       warning: "AI判定は使えませんでした。簡易判定（無料）で表示しています。",
     });

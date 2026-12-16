@@ -61,7 +61,6 @@ import {
   threadTodoId,
 } from "@/lib/todo-keys";
 import { getSweepAutoMode, sweepAutoAllowed } from "@/lib/sweep-prefs";
-import { getArchiveOnReply } from "@/lib/reply-prefs";
 import {
   fireNotification,
   getMailNotify,
@@ -2526,22 +2525,10 @@ export function MailApp({
         }),
       }).catch(() => {});
     }
-    // 「送信してアーカイブ」は既定 OFF（設定で ON にできる）。ON のときだけ返信元を
-    // アーカイブ（受信トレイを片付ける）。learn:false＝アーカイブ学習はしない
-    // （上の repliedImportant が正のシグナルを担当。アーカイブは「片付け」であって
-    // 「この相手をアーカイブ学習せよ」ではない）。
-    if (wasReply && src && src.state === "inbox" && getArchiveOnReply()) {
-      mutateState(
-        [src.id],
-        "archived",
-        kind === "sent"
-          ? "送信してアーカイブしました"
-          : "予約してアーカイブしました",
-        { learn: false },
-      );
-    } else {
-      showToast(kind === "sent" ? "送信しました" : "予約しました");
-    }
+    // 「送信してアーカイブ」は撤去（ユーザー方針 2026-12-16:「メール送信後に
+    // アーカイブする」は不要）。返信しても相手は受信トレイに残す。片付けたい時は
+    // 手動でアーカイブする。重要な相手は上の repliedImportant で「重要」学習される。
+    showToast(kind === "sent" ? "送信しました" : "予約しました");
     if (fromDraft) loadDraftsCount(); // sent draft was deleted server-side
   };
 
