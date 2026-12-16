@@ -2529,6 +2529,24 @@ export function MailApp({
     // アーカイブする」は不要）。返信しても相手は受信トレイに残す。片付けたい時は
     // 手動でアーカイブする。重要な相手は上の repliedImportant で「重要」学習される。
     showToast(kind === "sent" ? "送信しました" : "予約しました");
+    // 送信した返信を、今見ている画面にすぐ反映する（送信後に反映されず「送信箱には
+    // あるのに会話/一覧に出ない」の解消）。/api/send は送信済みコピーを同期的に
+    // ローカルキャッシュへ upsert してから返すので、ここで取り直せば cache-first で
+    // 即座に出る（楽観追加より堅実＝重複・順序崩れが無い）。即時送信のみ対象（予約は
+    // まだ送信されていないので会話末尾に出さない）。
+    if (kind === "sent") {
+      // (a) 開いている会話なら取り直して送信メールを末尾に出す。
+      if (
+        wasReply &&
+        src?.account &&
+        src?.threadId &&
+        loadedThreadKey.current === `${src.account}/${src.threadId}`
+      ) {
+        void loadThread(src);
+      }
+      // (b) 一覧も裏で静かに再取得＝戻った時に返信済みマーク・会話順が反映される。
+      void loadList(folderRef.current, accountRef.current, { silent: true });
+    }
     if (fromDraft) loadDraftsCount(); // sent draft was deleted server-side
   };
 
