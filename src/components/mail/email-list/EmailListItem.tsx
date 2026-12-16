@@ -198,11 +198,15 @@ export function EmailListItem({
   // Sent mail: the avatar represents the recipient (the row shows "To: …").
   const face = email.state === "sent" && email.to[0] ? email.to[0] : email.from;
   const label = contactLabel?.(face.email);
-  // 行の左の細いアクセントバー。仕分けルール（件名/宛先/添付も見る・上から先勝ち）
-  // を優先し、当たらなければ差出人の連絡先色（最小 Rules）へフォールバック。
-  const accentHex = contactColorHex(
-    ruleColor?.(email) ?? contactColor?.(face.email),
-  );
+  // 行の左の細いアクセントバー。優先順位は 明示の色（仕分けルール > 連絡先色）
+  // ＞ 自動色付け。明示の色（件名/宛先/添付も見るルール・上から先勝ち、無ければ
+  // 差出人の連絡先色）が無くても、学習済みの「重要」送信者（＝返信した相手も自動で
+  // 重要学習される）には high の色トークンで自動的に色帯を出し、受信トレイで目立た
+  // せる（ユーザー方針 2026-12-16: アーカイブで隠すのではなく色で目立たせる）。
+  // threat（危険メール）は別軸なので自動色付けの対象外。
+  const accentHex =
+    contactColorHex(ruleColor?.(email) ?? contactColor?.(face.email)) ??
+    (email.importance === "high" && !email.threat ? "var(--high)" : undefined);
   const showCheckbox = checked || selectionActive;
   // Bring the selected row into view when it becomes active off-screen (e.g.
   // opening a thread message that lives in this folder / after a folder switch).
