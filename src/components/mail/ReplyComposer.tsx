@@ -1513,6 +1513,9 @@ export function ReplyComposer({
               <DraftEditor
                 ref={editorRef}
                 loadText={initialDraft}
+                // AI生成中は編集ロック。生成中に書くと、流れてくる下書き
+                // スナップショットが手書きを上書きして全部消えるため（完了後に編集）。
+                editable={!generating}
                 onChange={({ text, pending }) => {
                   setBody(text);
                   setPending(pending);

@@ -58,8 +58,13 @@ export const DraftEditor = forwardRef<
     placeholder?: string;
     /** Controlled initial/replacement text; applied once the editor is ready. */
     loadText?: string | null;
+    /** When false, typing is blocked (AI生成中の上書き事故を防ぐ). Default true. */
+    editable?: boolean;
   }
->(function DraftEditor({ onChange, onSelectionChange, placeholder, loadText }, ref) {
+>(function DraftEditor(
+  { onChange, onSelectionChange, placeholder, loadText, editable },
+  ref,
+) {
   const appliedTextRef = useRef<string | null>(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
@@ -93,6 +98,10 @@ export const DraftEditor = forwardRef<
       }),
     ],
     content: "",
+    // AI生成中は false で渡る。生成中に手書きできてしまうと、遅れて届く NDJSON
+    // スナップショットの setContent が手書きを丸ごと上書きして「書いた本文が全部
+    // 消える」事故になる（ローカルAIが遅い/未接続だと生成窓が長く顕在化）。
+    editable: editable !== false,
     editorProps: {
       attributes: {
         class:
@@ -236,6 +245,11 @@ export const DraftEditor = forwardRef<
     emitNow();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, loadText]);
+
+  // 生成の開始/終了に追従して編集可否を切り替える（生成中ロック→完了で解放）。
+  useEffect(() => {
+    if (editor) editor.setEditable(editable !== false);
+  }, [editor, editable]);
 
   useEffect(() => {
     return () => {
