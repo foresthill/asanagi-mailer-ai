@@ -2774,6 +2774,9 @@ export function MailApp({
       onAddTodoDue={
         selected ? (due) => addTodoWithDue(selected, due) : undefined
       }
+      onReloadAttachments={
+        selected ? () => selectEmail(selected.id) : undefined
+      }
     />
   );
 
