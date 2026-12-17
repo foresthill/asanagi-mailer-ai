@@ -380,7 +380,11 @@ export function cachedThread(account: string, threadId: string): Email[] {
   // 同一 message_id の重複行（別UID / 複数フォルダ）を1通に畳んでから返す。
   // IMAP では provider.thread が無く常にここを通るので、スレッド展開の
   // 「同じメールが3通」はここで解消される。
-  const all = dedupeByMessageId(rows.map(rowToEmail));
+  // Drop an optimistic `pending:` sent row when its real server copy is already
+  // in this thread (different Message-ID when the SMTP server rewrites it), so
+  // the conversation doesn't show a just-sent mail twice. dropReconciledPending
+  // keeps any pending whose real copy hasn't synced yet.
+  const all = dropReconciledPending(dedupeByMessageId(rows.map(rowToEmail)));
   // 上限超のときは「最新側」を残す（slice(0,N)＝古い50件を残して新着を捨てると、
   // 直近の最重要メールが会話から消える実バグになっていた。メールの会話では最新こそ
   // 要るので newest を残す）。通常の会話は上限内なので全件そのまま。
@@ -526,6 +530,54 @@ export function prunePendingSent(account: string): void {
   db.prepare(
     `DELETE FROM messages WHERE account = ? AND id IN (${placeholders})`,
   ).run(account, ...victims);
+}
+
+/** `recipientKey` for already-parsed Email addresses (prunePendingSent works on
+ *  raw to_json; the conversation reader works on Email objects). */
+function recipientKeyAddrs(to: EmailAddress[]): string {
+  return to
+    .map((a) => (a.email || "").trim().toLowerCase())
+    .filter(Boolean)
+    .sort()
+    .join(",");
+}
+
+/** View-level twin of prunePendingSent, for the conversation reader. An IMAP
+ *  send writes an optimistic `pending:` sent row immediately; the real server
+ *  copy syncs in seconds later with a DIFFERENT Message-ID (lolipop rewrites it),
+ *  so dedupeByMessageId can't merge them. prunePendingSent (which DELETEs the
+ *  phantom) only runs on the Sent-mailbox fetch, so cachedThread would show the
+ *  just-sent mail twice until then — exactly the "2通送ったように見える" report.
+ *  Here we drop the `pending:` row from the returned thread (no DELETE) whenever
+ *  its real server copy is already in the same thread: match by Message-ID, else
+ *  recipients+subject within PENDING_MATCH_WINDOW_MS. Only pending rows are ever
+ *  dropped, and only when a real copy exists — an unsynced send is always kept,
+ *  so no sent mail is ever hidden. */
+function dropReconciledPending(emails: Email[]): Email[] {
+  const real = emails.filter(
+    (e) => e.state === "sent" && !e.id.startsWith("pending:"),
+  );
+  if (!real.length) return emails;
+  const realMsgIds = new Set(
+    real.map((e) => e.messageId).filter(Boolean) as string[],
+  );
+  const realSig = new Map<string, number[]>();
+  for (const r of real) {
+    const t = Date.parse(r.date);
+    if (Number.isNaN(t)) continue;
+    const key = recipientKeyAddrs(r.to) + "\u0000" + (r.subject || "");
+    const list = realSig.get(key);
+    if (list) list.push(t);
+    else realSig.set(key, [t]);
+  }
+  return emails.filter((e) => {
+    if (e.state !== "sent" || !e.id.startsWith("pending:")) return true;
+    if (e.messageId && realMsgIds.has(e.messageId)) return false;
+    const pt = Date.parse(e.date);
+    if (Number.isNaN(pt)) return true; // unknown time → keep (never lose a send)
+    const times = realSig.get(recipientKeyAddrs(e.to) + "\u0000" + (e.subject || ""));
+    return !times?.some((t) => Math.abs(t - pt) <= PENDING_MATCH_WINDOW_MS);
+  });
 }
 
 /**
