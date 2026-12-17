@@ -962,8 +962,14 @@ export function ReplyComposer({
     }
   }
 
-  /** Outgoing message built from the editable recipient fields. */
-  function outgoing() {
+  /** Outgoing message built from the editable recipient fields.
+   *  `opts.html === false` skips the (potentially multi-second) HTML build —
+   *  for replies, buildHtml() runs DOMPurify.sanitize on the original's full
+   *  HTML (inline base64 images, 10MB+), which blocked the main thread for
+   *  seconds on every autosave. Draft autosave discards html anyway, so it
+   *  passes { html: false } to avoid paying for a value it throws away. */
+  function outgoing(opts?: { html?: boolean }) {
+    const includeHtml = opts?.html !== false;
     // Threading is account-specific: only carry it when sending from the
     // conversation's original account (switching account ⇒ fresh message).
     const sameAccount = account === init.account;
@@ -995,7 +1001,7 @@ export function ReplyComposer({
     return {
       ...common,
       body: withQuote(head),
-      html: buildHtml(head),
+      html: includeHtml ? buildHtml(head) : undefined,
       attachments: attachments.length ? attachments : undefined,
     };
   }
@@ -1008,7 +1014,12 @@ export function ReplyComposer({
    * needs the htmlSend flag to restore the toggle on reopen.
    */
   function outgoingForDraft() {
-    const { html: _html, ...rest } = outgoing();
+    // { html: false }: don't BUILD the html (plain replies sanitize the
+    // original's 10MB+ HTML — seconds of main-thread block on every autosave),
+    // not just discard it. Drafts restore from body+htmlSend; html is rebuilt
+    // at send time. Rich mode is unaffected (its html is the editor's own
+    // content and is still dropped below, as before).
+    const { html: _html, ...rest } = outgoing({ html: false });
     void _html;
     return { ...rest, htmlSend };
   }
