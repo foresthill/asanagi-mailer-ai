@@ -15,24 +15,35 @@ import { useEffect, useState } from "react";
  *    画面に出るまでの体感レイテンシ）。lastと直近2秒のmax。
  *  - worst frame: 常時 rAF ループで測るフレーム間隔の直近2秒の最大 ms。
  *    16.7ms が理想、大きいほどカクつき。JS が詰まってもCSS合成が重くても出る。
+ *  - worst ever / freeze: HUDを開いてからの累積。worst ever は最大フレーム間隔、
+ *    freeze は 200ms超フレームの回数。worst frame は2秒で消えるので「数秒固まった」
+ *    のような単発フリーズは後から読むと消えている。累積なら打ってから読むだけで残る。
+ *    rAFベースなので WebKit でも効く（＝longtask非対応環境の long-task 代替指標）。
  *  - longtask: PerformanceObserver('longtask') 対応環境のみ。50ms超のタスクの
- *    件数とmax。未対応(古いWebKit等)は n/a 表示（worst frame で代替できる）。
+ *    件数とmax。WebKit/Safari(=配布アプリのWKWebView)は未対応で常に n/a。
+ *    supportedEntryTypes で判定（observe は WebKit でも例外を投げず黙って無発火の
+ *    ため、0件を「JS軽い」と誤読しないよう明示 n/a 表示にする）。
  *
  * 計測結果の読み方（切り分け）:
- *  - in→frame も worst frame も大きい＋longtask大 → JS（再描画/再計算）が重い。
- *  - worst frame 大だが longtask 小/無 → レンダ/合成（CSS・レイヤ）が重い。
+ *  - in→frame も worst frame も大きい → JS（再描画/再計算）が重い。
+ *  - worst ever / freeze が大きい → 時々走る重い同期処理 or 描画の瞬間ブロック。
+ *  - 配布アプリでは longtask は常に n/a。判断は worst frame / worst ever / freeze で行う。
  */
 
 interface Stats {
   inFrameLast: number;
   inFrameMax: number;
   worstFrame: number;
+  worstEver: number;
+  freezeCount: number;
   longMax: number;
   longCount: number;
   longSupported: boolean;
 }
 
 const WINDOW_MS = 2000;
+// 累積カウントの対象。通常フレームは16.7ms。200ms超は体感できる引っかかり。
+const FREEZE_MS = 200;
 
 export function PerfHud() {
   const [enabled, setEnabled] = useState(false);
@@ -40,6 +51,8 @@ export function PerfHud() {
     inFrameLast: 0,
     inFrameMax: 0,
     worstFrame: 0,
+    worstEver: 0,
+    freezeCount: 0,
     longMax: 0,
     longCount: 0,
     longSupported: false,
@@ -107,31 +120,59 @@ export function PerfHud() {
     window.addEventListener("input", onInput, true);
 
     // 常時 rAF ループ：フレーム間隔を測る（カクつきの直接指標）。
+    // 累積の worstEver / freezeCount は trim しない＝単発の数秒フリーズが
+    // 後から読んでも残る（worst frame の2秒窓では消えてしまう問題への対策）。
+    //
+    // 重要: タブ/ウィンドウが非表示・背面のとき rAF は ~1fps にスロットルされる
+    // （ブラウザ仕様）。これを「数秒フリーズ」と誤計上しないよう、visible でない
+    // 間のフレームは一切計上しない。復帰直後の巨大フレームも prev リセットで捨てる。
+    // これが無いと、アプリを背面にしただけで偽の worst/freeze が出て計測が嘘になる。
     let rafId = 0;
     let prev = performance.now();
+    let worstEver = 0;
+    let freezeCount = 0;
+    let visible = typeof document === "undefined" || document.visibilityState === "visible";
+    const onVisibility = () => {
+      visible = document.visibilityState === "visible";
+      prev = performance.now(); // 遷移をまたぐフレームは測らない
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
     const loop = () => {
       const now = performance.now();
       const delta = now - prev;
       prev = now;
-      if (delta > 0) frames.push([now, delta]);
+      // visible のときだけ計上（非表示中の rAF スロットルは実フリーズではない）。
+      if (delta > 0 && visible) {
+        frames.push([now, delta]);
+        if (delta > worstEver) worstEver = delta;
+        if (delta > FREEZE_MS) freezeCount++;
+      }
       rafId = requestAnimationFrame(loop);
     };
     rafId = requestAnimationFrame(loop);
 
-    // longtask（対応環境のみ）。
-    let longSupported = false;
+    // longtask（対応環境のみ）。WebKit/Safari(=WKWebView)は非対応で、observe は
+    // 例外を投げず黙って無発火になるため、supportedEntryTypes で明示判定する
+    // （try/observe の成否だと WebKit で誤って「対応」扱いになり 0件を誤読する）。
+    const longSupported =
+      typeof PerformanceObserver !== "undefined" &&
+      Array.isArray(PerformanceObserver.supportedEntryTypes) &&
+      PerformanceObserver.supportedEntryTypes.includes("longtask");
     let observer: PerformanceObserver | null = null;
-    try {
-      observer = new PerformanceObserver((list) => {
-        const now = performance.now();
-        for (const entry of list.getEntries()) {
-          longs.push([now, entry.duration]);
-        }
-      });
-      observer.observe({ entryTypes: ["longtask"] });
-      longSupported = true;
-    } catch {
-      longSupported = false;
+    if (longSupported) {
+      try {
+        observer = new PerformanceObserver((list) => {
+          const now = performance.now();
+          for (const entry of list.getEntries()) {
+            longs.push([now, entry.duration]);
+          }
+        });
+        observer.observe({ entryTypes: ["longtask"] });
+      } catch {
+        /* ignore */
+      }
     }
 
     // 表示は250msごとに更新（計測自体は毎フレーム）。
@@ -144,6 +185,8 @@ export function PerfHud() {
         inFrameLast: inFrame.length ? inFrame[inFrame.length - 1][1] : 0,
         inFrameMax: maxOf(inFrame),
         worstFrame: maxOf(frames),
+        worstEver,
+        freezeCount,
         longMax: maxOf(longs),
         longCount: longs.length,
         longSupported,
@@ -152,6 +195,9 @@ export function PerfHud() {
 
     return () => {
       window.removeEventListener("input", onInput, true);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
       cancelAnimationFrame(rafId);
       observer?.disconnect();
       window.clearInterval(render);
@@ -198,6 +244,11 @@ export function PerfHud() {
         worst frame: <span style={warn(stats.worstFrame, 50)}>{fmt(stats.worstFrame)}</span>ms
       </div>
       <div>
+        worst ever: <span style={warn(stats.worstEver, 200)}>{fmt(stats.worstEver)}</span>
+        {"ms  freeze: "}
+        <span style={warn(stats.freezeCount, 0)}>{stats.freezeCount}</span>
+      </div>
+      <div>
         longtask:{" "}
         {stats.longSupported ? (
           <>
@@ -205,7 +256,7 @@ export function PerfHud() {
             {stats.longCount}
           </>
         ) : (
-          "n/a"
+          "n/a (WebKit)"
         )}
       </div>
       <div style={{ opacity: 0.55, marginTop: 2 }}>Ctrl+Alt+P で閉じる</div>
