@@ -28,6 +28,7 @@ import {
   MessagesSquare,
   Sparkles,
   FolderKanban,
+  Paperclip,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type {
@@ -97,6 +98,7 @@ export function EmailReader({
   onAddTodoDue,
   onSaveToObsidian,
   loading,
+  onReloadAttachments,
 }: {
   email: Email | null;
   /** 本文を再取得中（キャッシュ→ライブの差し替え待ち）。旧本文は出したまま上端に
@@ -165,6 +167,9 @@ export function EmailReader({
   onAddTodoDue?: (dueIso: string) => void;
   /** このメールを Obsidian vault に Markdown ノートとして保存（連携が設定済みのときだけ渡る）。 */
   onSaveToObsidian?: (email: Email) => void;
+  /** 添付メタの再取得（ライブ取得が失敗/タイムアウトしてキャッシュ版＝添付なしに
+   *  フォールバックした時の「再読み込み」用）。この1通を取り直す。 */
+  onReloadAttachments?: () => void;
 }) {
   const { t, locale } = useI18n();
   const dateAnnotators = useDateAnnotators();
@@ -769,10 +774,31 @@ export function EmailReader({
                     subject={email.subject}
                   />
                 ) : email.hasAttachment ? (
-                  <div className="mt-5 flex items-center gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-fg-muted">
-                    <Loader2 className="size-3.5 animate-spin" />
-                    {t("reader.attachmentsLoading")}
-                  </div>
+                  // hasAttachment は一覧の bodyStructure 判定由来で、添付メタ本体は
+                  // ライブ取得(get)でしか付かない。ライブ取得中は読み込み表示、確定後も
+                  // 添付が無い＝取得失敗（IMAP full-source が遅い/Command failed で
+                  // キャッシュ版にフォールバック）なら、無限スピナーにせず「取得失敗＋
+                  // 再読み込み」を出す（押せば取り直す）。
+                  loading ? (
+                    <div className="mt-5 flex items-center gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-fg-muted">
+                      <Loader2 className="size-3.5 animate-spin" />
+                      {t("reader.attachmentsLoading")}
+                    </div>
+                  ) : (
+                    <div className="mt-5 flex items-center gap-2 rounded-xl border border-border bg-surface px-3.5 py-2.5 text-xs text-fg-muted">
+                      <Paperclip className="size-3.5" />
+                      <span>{t("reader.attachmentsFailed")}</span>
+                      {onReloadAttachments && (
+                        <button
+                          onClick={onReloadAttachments}
+                          className="ml-1 inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-[11px] text-fg-muted transition-colors hover:border-accent hover:text-accent"
+                        >
+                          <RotateCcw className="size-3" />
+                          {t("reader.attachmentsRetry")}
+                        </button>
+                      )}
+                    </div>
+                  )
                 ) : null)}
 
               {thread && thread.length > 1 ? (
