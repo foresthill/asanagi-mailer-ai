@@ -215,13 +215,47 @@ export const RichEditor = forwardRef<
     editorRef.current = editor;
   }, [editor]);
 
+  // DraftEditor と同じ IME ガード。変換中に setContent すると変換中テキストが消え、
+  // 生ローマ字が本文へ漏れる（WKWebView+ProseMirror）。変換中は最新 HTML だけを保留し、
+  // compositionend 後に一度だけ適用する。
+  const pendingHtmlRef = useRef<string | null>(null);
+  const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function applyHtml(html: string) {
+    if (!editor || editor.isDestroyed) return;
+    if (editor.view.composing) {
+      pendingHtmlRef.current = html;
+      if (!pendingTimerRef.current) {
+        const tick = () => {
+          if (!editor || editor.isDestroyed) {
+            pendingTimerRef.current = null;
+            return;
+          }
+          if (editor.view.composing) {
+            pendingTimerRef.current = setTimeout(tick, 50);
+            return;
+          }
+          pendingTimerRef.current = null;
+          const pending = pendingHtmlRef.current;
+          pendingHtmlRef.current = null;
+          if (pending != null) {
+            editor.commands.setContent(pending);
+            onChangeRef.current({ html: editor.getHTML(), text: editor.getText() });
+          }
+        };
+        pendingTimerRef.current = setTimeout(tick, 50);
+      }
+      return;
+    }
+    editor.commands.setContent(html);
+    onChangeRef.current({ html: editor.getHTML(), text: editor.getText() });
+  }
+
   useImperativeHandle(ref, () => ({
     getHtml: () => editor?.getHTML() ?? "",
     getText: () => editor?.getText() ?? "",
     setHtml: (html: string) => {
       if (!editor) return;
-      editor.commands.setContent(html);
-      onChangeRef.current({ html: editor.getHTML(), text: editor.getText() });
+      applyHtml(html);
     },
   }));
 
@@ -229,12 +263,13 @@ export const RichEditor = forwardRef<
     if (!editor || loadHtml == null) return;
     if (appliedRef.current === loadHtml) return;
     appliedRef.current = loadHtml;
-    editor.commands.setContent(loadHtml);
-    onChangeRef.current({ html: editor.getHTML(), text: editor.getText() });
+    applyHtml(loadHtml);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, loadHtml]);
 
   useEffect(() => {
     return () => {
+      if (pendingTimerRef.current) clearTimeout(pendingTimerRef.current);
       editor?.destroy();
     };
   }, [editor]);
