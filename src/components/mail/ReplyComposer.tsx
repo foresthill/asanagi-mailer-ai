@@ -30,6 +30,7 @@ import {
   fileToOutgoingAttachment,
 } from "./AttachmentBar";
 import { ATTACHMENT_TOTAL_CAP, totalAttachmentBytes } from "@/lib/attachments";
+import { reportNet } from "@/lib/net-health";
 import { plainTextToHtml, wrapHtmlBody, quoteBlock, extractInlineImages } from "@/lib/html-mail";
 import { formatBytes } from "./StorageMeter";
 import { useI18n } from "@/lib/i18n";
@@ -1228,12 +1229,14 @@ export function ReplyComposer({
         // 送信失敗は絶対に取りこぼさない: 本文を「未送信」へ自動退避し、
         // 赤バナー（消えるalertにしない）＋サイドバーの未送信アラートで知らせる。
         const err = data.error ?? t("composer.toast.sendFailed");
+        reportNet(false, "send", err); // 右上の接続ピルへ（Timeout等を可視化）
         await retainFailedDraft(err);
         setSendError(`${err}\n${t("composer.sendFailed.retained")}`);
         if (data.needsReauth) onNeedsReauth(); // 接続設定を開いて再認証へ
         setSending(false);
         return;
       }
+      reportNet(true, "send"); // 送信成功＝接続は生きている
       // 送信は成功。ユーザーの目的は完了したので、ここから先（控え削除・学習記録）は
       // 絶対にクリティカルパスに置かない。以前は `await discardSavedDraft()` がここに
       // 居て、standaloneサーバの DELETE が返らないと「メールは送れたのにスピナーが
@@ -1246,6 +1249,7 @@ export function ReplyComposer({
       if (data.warning) alert(data.warning);
     } catch {
       // ネットワーク断等で送れたか不明 → 本文を失わないよう未送信へ退避。
+      reportNet(false, "send", t("composer.toast.sendFailedNet"));
       await retainFailedDraft(t("composer.toast.sendFailedNet"));
       setSendError(
         `${t("composer.toast.sendFailedNet")}\n${t("composer.sendFailed.retained")}`,
@@ -1271,17 +1275,20 @@ export function ReplyComposer({
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         const err = data.error ?? t("composer.toast.scheduleFailed");
+        reportNet(false, "schedule", err);
         await retainFailedDraft(err);
         setSendError(`${err}\n${t("composer.sendFailed.retained")}`);
         if (data.needsReauth) onNeedsReauth();
         setSending(false);
         return;
       }
+      reportNet(true, "schedule");
       // 予約成功。後片付けはクリティカルパスから外す（sendNow と同方針）。
       recordWritingSample(); // editor ref を unmount 前に読む（fire-and-forget）
       void discardSavedDraft(); // 予約できたら下書きは消す（best-effort）
       onSent("scheduled"); // タブを閉じる＝スピナー即停止
     } catch {
+      reportNet(false, "schedule", t("composer.toast.scheduleFailedNet"));
       await retainFailedDraft(t("composer.toast.scheduleFailedNet"));
       setSendError(
         `${t("composer.toast.scheduleFailedNet")}\n${t("composer.sendFailed.retained")}`,
