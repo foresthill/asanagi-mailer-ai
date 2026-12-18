@@ -305,14 +305,14 @@ export function AccountImapForm({
         />
       </label>
 
-      <details className="rounded-lg bg-surface-2 px-3 py-2">
-        <summary className="cursor-pointer text-[11px] text-fg-muted">
+      <details className="rounded-lg border border-border bg-surface-2 px-3 py-2.5">
+        <summary className="cursor-pointer select-none text-sm font-semibold text-fg hover:text-accent">
           {t("imap.advanced")}
         </summary>
         <div className="mt-3 flex flex-col gap-2">
           <div className="grid grid-cols-3 gap-2">
             <label className="col-span-2 flex flex-col gap-1">
-              <span className="text-[11px] text-fg-muted">{t("imap.host")}</span>
+              <span className="text-xs text-fg-muted">{t("imap.host")}</span>
               <input
                 value={form.host}
                 onChange={set("host")}
@@ -322,7 +322,7 @@ export function AccountImapForm({
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-fg-muted">{t("imap.port")}</span>
+              <span className="text-xs text-fg-muted">{t("imap.port")}</span>
               <input
                 value={form.port}
                 onChange={set("port")}
@@ -334,7 +334,7 @@ export function AccountImapForm({
           </div>
           <div className="grid grid-cols-3 gap-2">
             <label className="col-span-2 flex flex-col gap-1">
-              <span className="text-[11px] text-fg-muted">
+              <span className="text-xs text-fg-muted">
                 {t("imap.smtpHost")}
               </span>
               <input
@@ -346,7 +346,7 @@ export function AccountImapForm({
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-fg-muted">
+              <span className="text-xs text-fg-muted">
                 {t("imap.smtpPort")}
               </span>
               <input
@@ -360,7 +360,7 @@ export function AccountImapForm({
           </div>
           <div className="grid grid-cols-2 gap-2">
             <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-fg-muted">
+              <span className="text-xs text-fg-muted">
                 {t("imap.smtpUser")}
               </span>
               <input
@@ -372,7 +372,7 @@ export function AccountImapForm({
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-fg-muted">
+              <span className="text-xs text-fg-muted">
                 {t("imap.smtpPassword")}
                 {form.smtpPasswordSet ? t("imap.setParen") : ""}
               </span>
@@ -389,7 +389,7 @@ export function AccountImapForm({
           </div>
           <div className="grid grid-cols-3 gap-2">
             <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-fg-muted">
+              <span className="text-xs text-fg-muted">
                 {t("imap.smtpFrom")}
               </span>
               <input
@@ -401,7 +401,7 @@ export function AccountImapForm({
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-fg-muted">
+              <span className="text-xs text-fg-muted">
                 {t("imap.archiveFolder")}
               </span>
               <input
@@ -413,7 +413,7 @@ export function AccountImapForm({
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-fg-muted">
+              <span className="text-xs text-fg-muted">
                 {t("imap.trashFolder")}
               </span>
               <input
@@ -425,7 +425,7 @@ export function AccountImapForm({
               />
             </label>
             <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-fg-muted">
+              <span className="text-xs text-fg-muted">
                 {t("imap.sentFolder")}
               </span>
               <input
