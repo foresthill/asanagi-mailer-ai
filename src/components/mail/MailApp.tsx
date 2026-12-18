@@ -20,6 +20,8 @@ import type {
   DevlogIssue,
 } from "@/lib/types";
 import { AiStatusChip } from "./AiStatusChip";
+import { ConnectionStatusChip } from "./ConnectionStatusChip";
+import { reportNet } from "@/lib/net-health";
 import { Sidebar } from "./Sidebar";
 import { EmailList } from "./EmailList";
 import { EmailReader } from "./EmailReader";
@@ -1364,6 +1366,7 @@ export function MailApp({
         const data = await readJson(await fetch(base));
         if (token !== listReq.current) return;
         if (data) {
+          reportNet(true, "list"); // ライブ取得成功＝接続は生きている（右上ピル）
           apply(data);
           if (data.stale?.length) {
             setToast(
@@ -1374,6 +1377,7 @@ export function MailApp({
         }
       } catch {
         /* network/parse failure → keep what's shown; the next load retries */
+        if (token === listReq.current) reportNet(false, "list");
       } finally {
         if (token === listReq.current && !opts?.silent) {
           setLoading(false);
@@ -1967,10 +1971,12 @@ export function MailApp({
         data = await fetch(`/api/emails/${enc}`).then((r) => r.json());
       } catch {
         /* offline / network error → keep whatever the cache painted */
+        reportNet(false, "open"); // 右上の接続ピルへ
       }
       if (token !== selectToken.current) return; // superseded by another open
 
       if (data.email) {
+        reportNet(true, "open"); // ライブ取得成功＝接続は生きている
         setSelected(data.email);
         renameReader(id, tabTitleForEmail(data.email));
         classify(data.email);
@@ -2828,6 +2834,14 @@ export function MailApp({
       {/* 常時表示: いまどの AI に繋がっているか。返信前に必ず目に入るよう最上部へ
           （クラウド/オンプレの別・到達性をヘルスドットで示す）。 */}
       <div className="flex h-9 shrink-0 items-center justify-end gap-2 border-b border-border px-3">
+        {/* いまネットワーク（メールサーバ）に届いているか。送信Timeoutが多い件の
+            可視化: 送信/一覧/本文取得の実結果とオフライン検知で色が変わる（飾りの
+            ドットではなく実通信の結果で動く）。クリックで直近エラーと「再確認」。 */}
+        <ConnectionStatusChip
+          onRecheck={() =>
+            loadList(folderRef.current, accountRef.current)
+          }
+        />
         <AiStatusChip variant="bar" onOpenSettings={() => setShowSettings(true)} />
         {/* モデル表示の隣に設定への直行口（左下の歯車と同じ接続設定を開く）。
             チップは詳細パネル経由だが、ここは1クリックで設定へ＝「右上にも設定を」要望。 */}
