@@ -482,7 +482,9 @@ export function ReplyComposer({
           // 件名は用意済みの「Re: 元件名」を保持する。AIに件名を作り直させると
           // スレッドの件名が勝手に変わって困る（ユーザー報告）。件名を変えたい
           // ときは件名欄の ✨ ボタン（generateSubject）で任意に生成できる。
-          setInitialDraft(o.body ?? "");
+          // 末尾の空行は落とす（モデルが本文末に余分な改行を付けると、エディタの
+          // 署名の下に大きな空白が残る＝ユーザー報告「下に空白がめちゃめちゃある」）。
+          setInitialDraft((o.body ?? "").replace(/\s+$/, ""));
         }
       };
       const reader = res.body?.getReader();
