@@ -150,8 +150,26 @@ function tabTitleForEmail(e: Email): string {
  */
 function mergeThreadMessages(cache: Email[], live: Email[]): Email[] {
   const keyOf = (m: Email) => `${m.account ?? ""}\n${m.messageId || m.id}`;
+  // An optimistic `pending:` sent row (written at send time) carries a different
+  // Message-ID than the real server copy (lolipop SMTP rewrites it), so plain
+  // keying keeps BOTH → the sent mail appears twice. The live fetch is the
+  // authoritative server view (cachedThread already reconciled pending↔real on
+  // the server). So a `pending:` row may be shown only while it still appears in
+  // live (real copy not yet synced); once live drops it, a stale cache snapshot
+  // must not resurrect it. (#555 の続き・ユーザー報告「送信メールが2通のこる」)
+  const isPending = (m: Email) => {
+    const acc = m.account ?? "";
+    const rawId = acc && m.id.startsWith(`${acc}/`) ? m.id.slice(acc.length + 1) : m.id;
+    return rawId.startsWith("pending:");
+  };
+  const livePendingKeys = new Set(live.filter(isPending).map(keyOf));
   const byKey = new Map<string, Email>();
-  for (const m of cache) byKey.set(keyOf(m), m);
+  for (const m of cache) {
+    // Only drop stale pending rows when live actually returned something — an
+    // empty live result must not nuke an optimistic send we haven't synced yet.
+    if (live.length > 0 && isPending(m) && !livePendingKeys.has(keyOf(m))) continue;
+    byKey.set(keyOf(m), m);
+  }
   for (const m of live) byKey.set(keyOf(m), m); // live overrides cache on overlap
   return [...byKey.values()].sort(
     (a, b) => +new Date(a.date) - +new Date(b.date),
