@@ -22,6 +22,12 @@ import type {
 import { AiStatusChip } from "./AiStatusChip";
 import { ConnectionStatusChip } from "./ConnectionStatusChip";
 import { reportNet } from "@/lib/net-health";
+import {
+  fetchWithTimeout,
+  CACHE_FETCH_TIMEOUT_MS,
+  LIST_FETCH_TIMEOUT_MS,
+  OPEN_FETCH_TIMEOUT_MS,
+} from "@/lib/fetch-timeout";
 import { Sidebar } from "./Sidebar";
 import { EmailList } from "./EmailList";
 import { EmailReader } from "./EmailReader";
@@ -1353,7 +1359,9 @@ export function MailApp({
       try {
         // 1) Paint instantly from the local cache (no provider round-trip).
         try {
-          const cdata = await readJson(await fetch(`${base}&cached=1`));
+          const cdata = await readJson(
+            await fetchWithTimeout(`${base}&cached=1`, {}, CACHE_FETCH_TIMEOUT_MS),
+          );
           if (token !== listReq.current) return;
           if (cdata && (cdata.emails ?? []).length) {
             apply(cdata);
@@ -1362,8 +1370,12 @@ export function MailApp({
         } catch {
           /* cache is best-effort; fall through to live */
         }
-        // 2) Revalidate live and replace when it lands.
-        const data = await readJson(await fetch(base));
+        // 2) Revalidate live and replace when it lands. Bounded by a timeout so a
+        //    slow/unreachable IMAP server ends the spinner (→ keep the cached list)
+        //    instead of turning forever (ユーザー要望: タイムアウトで必ず終わらせる)。
+        const data = await readJson(
+          await fetchWithTimeout(base, {}, LIST_FETCH_TIMEOUT_MS),
+        );
         if (token !== listReq.current) return;
         if (data) {
           reportNet(true, "list"); // ライブ取得成功＝接続は生きている（右上ピル）
@@ -1951,9 +1963,11 @@ export function MailApp({
 
       // 1) Cache-first paint — instant, no provider round-trip (offline-safe).
       try {
-        const cdata = await fetch(`/api/emails/${enc}?cached=1`).then((r) =>
-          r.json(),
-        );
+        const cdata = await fetchWithTimeout(
+          `/api/emails/${enc}?cached=1`,
+          {},
+          CACHE_FETCH_TIMEOUT_MS,
+        ).then((r) => r.json());
         if (token === selectToken.current && cdata?.email) {
           setSelected(cdata.email);
           loadThread(cdata.email);
@@ -1968,9 +1982,15 @@ export function MailApp({
       //    still resolves to the cached copy rather than throwing.
       let data: { email?: Email; error?: string; needsReauth?: boolean } = {};
       try {
-        data = await fetch(`/api/emails/${enc}`).then((r) => r.json());
+        // Bounded so a slow/unreachable server ends the spinner (→ keep the cache
+        // paint + attachment terminal state) instead of turning forever.
+        data = await fetchWithTimeout(
+          `/api/emails/${enc}`,
+          {},
+          OPEN_FETCH_TIMEOUT_MS,
+        ).then((r) => r.json());
       } catch {
-        /* offline / network error → keep whatever the cache painted */
+        /* offline / network error / timeout → keep whatever the cache painted */
         reportNet(false, "open"); // 右上の接続ピルへ
       }
       if (token !== selectToken.current) return; // superseded by another open

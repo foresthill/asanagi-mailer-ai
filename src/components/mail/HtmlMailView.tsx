@@ -250,12 +250,19 @@ export function HtmlMailView({
       void import("@tauri-apps/api/core")
         .then(({ invoke }) => invoke("open_external", { url: href }))
         .catch((err) => {
-          console.error("[asanagi] open_external failed; falling back", err);
-          try {
-            window.open(href, "_blank", "noopener,noreferrer");
-          } catch {
-            /* last resort: nothing more we can do */
-          }
+          // デスクトップ(WKWebView)では window.open は新規ウィンドウを開けず、
+          // アプリ画面そのものを外部URLへ遷移させてしまう＝「戻るボタンが無く戻れない」
+          // 状態を作る。だからフォールバックでアプリを絶対に遷移させない。開けなかった
+          // ことを知らせ、URLをクリップボードにコピーして手動で開けるようにする。
+          console.error("[asanagi] open_external failed", err);
+          const notify = (msg: string) =>
+            window.dispatchEvent(
+              new CustomEvent("asanagi:toast", { detail: msg }),
+            );
+          navigator.clipboard
+            ?.writeText(href)
+            .then(() => notify("ブラウザで開けませんでした。URLをコピーしました"))
+            .catch(() => notify("ブラウザで開けませんでした"));
         });
     } else {
       window.open(href, "_blank", "noopener,noreferrer");
