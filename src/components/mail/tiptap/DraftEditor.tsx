@@ -198,6 +198,43 @@ export const DraftEditor = forwardRef<
     if (emitTimerRef.current) emitNow();
   }
 
+  // 外部からの本文差し込み（loadText / AI下書き完成 / リッチ⇄プレーン / レビュー）を
+  // 安全に適用する。IME変換中に setContent すると、変換中の節ごとドキュメントが作り直
+  // され、入力中テキストが消える＋確定前の生ローマ字（例「ugnU」）が本文へ漏れる
+  // （WKWebView+ProseMirror）。変換中は「最新の内容だけ」を保留し、compositionend 後
+  // （view.composing が落ちてから）に一度だけ適用する。
+  const pendingContentRef = useRef<JSONContent | null>(null);
+  const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  function applyContent(content: JSONContent) {
+    if (!editor || editor.isDestroyed) return;
+    if (editor.view.composing) {
+      pendingContentRef.current = content; // 最新のみ保持（多重差し込みでも1回で確定）
+      if (!pendingTimerRef.current) {
+        const tick = () => {
+          if (!editor || editor.isDestroyed) {
+            pendingTimerRef.current = null;
+            return;
+          }
+          if (editor.view.composing) {
+            pendingTimerRef.current = setTimeout(tick, 50);
+            return;
+          }
+          pendingTimerRef.current = null;
+          const pending = pendingContentRef.current;
+          pendingContentRef.current = null;
+          if (pending != null) {
+            editor.commands.setContent(pending);
+            emitNow();
+          }
+        };
+        pendingTimerRef.current = setTimeout(tick, 50);
+      }
+      return;
+    }
+    editor.commands.setContent(content);
+    emitNow();
+  }
+
   useImperativeHandle(ref, () => ({
     getText: () => (editor ? serializeDoc(editor.getJSON()) : ""),
     flush: flushEmit,
@@ -209,13 +246,11 @@ export const DraftEditor = forwardRef<
     },
     setText: (text: string) => {
       if (!editor) return;
-      editor.commands.setContent(docFromText(text));
-      emitNow();
+      applyContent(docFromText(text));
     },
     loadReview: (segments: Segment[]) => {
       if (!editor) return;
-      editor.commands.setContent(reviewDoc(segments));
-      emitNow();
+      applyContent(reviewDoc(segments));
     },
     resolveAll: (which: "before" | "after") => {
       if (!editor) return;
@@ -228,11 +263,10 @@ export const DraftEditor = forwardRef<
           ? inlineFromText((n.attrs?.[which] as string) ?? "")
           : [n],
       );
-      editor.commands.setContent({
+      applyContent({
         type: "doc",
         content: [{ type: "paragraph", content }],
       });
-      emitNow();
     },
   }));
 
@@ -241,8 +275,7 @@ export const DraftEditor = forwardRef<
     if (!editor || loadText == null) return;
     if (appliedTextRef.current === loadText) return;
     appliedTextRef.current = loadText;
-    editor.commands.setContent(docFromText(loadText));
-    emitNow();
+    applyContent(docFromText(loadText));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editor, loadText]);
 
@@ -254,6 +287,7 @@ export const DraftEditor = forwardRef<
   useEffect(() => {
     return () => {
       if (emitTimerRef.current) clearTimeout(emitTimerRef.current);
+      if (pendingTimerRef.current) clearTimeout(pendingTimerRef.current);
       editor?.destroy();
     };
   }, [editor]);
