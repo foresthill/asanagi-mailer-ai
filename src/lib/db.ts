@@ -617,7 +617,11 @@ export function searchCached(query: string, limit = 50): Email[] {
   const phrase = db
     .prepare(`SELECT * FROM messages WHERE (${orClause}) ORDER BY date DESC LIMIT ?`)
     .all(...SEARCH_FIELDS.map(() => phraseLike), limit) as Record<string, unknown>[];
-  if (phrase.length) return phrase.map(rowToEmail);
+  // Drop optimistic `pending:` sent rows whose real server copy is also in the
+  // results (same send, different Message-ID). prunePendingSent only DELETEs on
+  // the Sent-mailbox fetch, so orphaned pending rows linger and would otherwise
+  // show the just-sent mail twice in search too (会話リーダーと同じ対策・#563 続き)。
+  if (phrase.length) return dropReconciledPending(phrase.map(rowToEmail));
 
   // 2) Fallback — every meaningful term must appear (AND).
   const terms = q
@@ -634,7 +638,7 @@ export function searchCached(query: string, limit = 50): Email[] {
   const rows = db
     .prepare(`SELECT * FROM messages WHERE ${clause} ORDER BY date DESC LIMIT ?`)
     .all(...params, limit) as Record<string, unknown>[];
-  return rows.map(rowToEmail);
+  return dropReconciledPending(rows.map(rowToEmail));
 }
 
 // ---------------------------------------------------------------------------
