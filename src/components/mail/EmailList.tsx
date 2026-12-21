@@ -49,6 +49,7 @@ import { appendAnnotations } from "@/lib/datefmt/annotator";
 import type { ThreadRow } from "./threadList";
 import type { SearchDigest } from "@/app/api/ai/search-digest/route";
 import { EmailListItem } from "./email-list/EmailListItem";
+import { ListSkeleton } from "./email-list/ListSkeleton";
 import {
   Highlighted,
   searchTerms,
@@ -1232,9 +1233,9 @@ export function EmailList({
             </div>
           )}
         {loading ? (
-          <div className="grid h-40 place-items-center text-fg-subtle">
-            <Loader2 className="size-5 animate-spin" />
-          </div>
+          // Cold start: skeleton rows (matching the real layout) instead of a
+          // lone spinner, so the wait reads as "loading" not "frozen".
+          <ListSkeleton dense={horizontal} />
         ) : rows.length === 0 ? (
           <div className="grid h-60 place-items-center px-6 text-center">
             <div className="flex flex-col items-center gap-2 text-fg-subtle">
