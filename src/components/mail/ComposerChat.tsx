@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Loader2, Copy, Check, Trash2, ArrowUp, MessageCircle } from "lucide-react";
+import { Loader2, Copy, Check, Trash2, ArrowUp, MessageCircle, Wand2 } from "lucide-react";
 import type { Email } from "@/lib/types";
 import { useI18n } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
@@ -21,15 +21,26 @@ export function ComposerChat({
   contextMessages,
   getDraft,
   aiConfigured,
+  onApplyInstruction,
 }: {
   contextMessages: Email[];
   getDraft: () => string;
   aiConfigured: boolean;
+  /**
+   * 「直す」: 指示を現在の下書きに accept/reject 差分として当てる（親＝ReplyComposer の
+   * runSuggest に接続）。直前までの会話を文脈として渡す。戻り値は適用結果（変更数・AI
+   * 有無）。未指定なら従来どおり「相談（きく）」専用パネルとして振る舞う。
+   */
+  onApplyInstruction?: (
+    instruction: string,
+    chat: Turn[],
+  ) => Promise<{ changes: number; ai: boolean } | null>;
 }) {
   const { t, locale } = useI18n();
   const [turns, setTurns] = useState<Turn[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const composingRef = useRef(false);
@@ -39,9 +50,11 @@ export function ComposerChat({
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
   }, [turns]);
 
+  const busy = streaming || applying;
+
   const send = async () => {
     const q = input.trim();
-    if (!q || streaming) return;
+    if (!q || busy) return;
     setError(null);
     setInput("");
     // 直前までのやりとりを chat として渡し、新しい質問は question で送る。
@@ -99,8 +112,37 @@ export function ComposerChat({
     }
   };
 
+  // 「直す」: 指示を本文に差分適用する。会話には指示と「N箇所提案」の結果ターンを残し、
+  // 直前までのやりとりを文脈として親へ渡す（「じゃあ結びも柔らかく」等を解決するため）。
+  const apply = async () => {
+    const q = input.trim();
+    if (!q || busy || !onApplyInstruction) return;
+    setError(null);
+    setInput("");
+    const prior = turns;
+    setTurns((ts) => [...ts, { role: "user", content: q }]);
+    setApplying(true);
+    try {
+      const result = await onApplyInstruction(q, prior);
+      const note =
+        result == null
+          ? t("composer.chat.applyFailed")
+          : result.changes > 0
+            ? t("composer.chat.applied").replace("{count}", String(result.changes))
+            : result.ai === false
+              ? t("composer.chat.appliedNoKey")
+              : t("composer.chat.appliedNone");
+      setTurns((ts) => [...ts, { role: "assistant", content: note }]);
+    } catch (e) {
+      setTurns((ts) => [...ts, { role: "assistant", content: t("composer.chat.applyFailed") }]);
+      setError(e instanceof Error ? e.message : t("composer.chat.applyFailed"));
+    } finally {
+      setApplying(false);
+    }
+  };
+
   const clear = () => {
-    if (streaming) return;
+    if (busy) return;
     setTurns([]);
     setError(null);
   };
@@ -151,7 +193,7 @@ export function ComposerChat({
           <div className="mb-1.5 flex justify-end">
             <button
               onClick={clear}
-              disabled={streaming}
+              disabled={busy}
               className="inline-flex items-center gap-1 text-[11px] text-fg-subtle transition-colors hover:text-fg disabled:opacity-50"
             >
               <Trash2 className="size-3" />
@@ -166,10 +208,12 @@ export function ComposerChat({
             onCompositionStart={() => (composingRef.current = true)}
             onCompositionEnd={() => (composingRef.current = false)}
             onKeyDown={(e) => {
-              // 日本語IMEの確定Enterで送信しないよう、⌘/Ctrl+Enter 送信に限定。
+              // 日本語IMEの確定Enterで送信しないよう、⌘/Ctrl+Enter に限定。既定は「直す」
+              // （本機能の主目的）。相談だけしたいときは「きく」ボタン。
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !composingRef.current) {
                 e.preventDefault();
-                void send();
+                if (onApplyInstruction) void apply();
+                else void send();
               }
             }}
             rows={3}
@@ -178,21 +222,45 @@ export function ComposerChat({
                 ? t("composer.chat.placeholder")
                 : t("composer.chat.disabled")
             }
-            disabled={!aiConfigured || streaming}
+            disabled={!aiConfigured || busy}
             className="max-h-48 min-h-[4.5rem] flex-1 resize-none bg-transparent text-sm outline-none placeholder:text-fg-subtle disabled:opacity-50"
           />
-          <button
-            onClick={() => void send()}
-            disabled={!aiConfigured || streaming || !input.trim()}
-            title={t("composer.chat.send")}
-            className="grid size-7 shrink-0 place-items-center rounded-lg bg-accent text-accent-fg transition-opacity disabled:opacity-40"
-          >
-            {streaming ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <ArrowUp className="size-4" />
+          <div className="flex shrink-0 flex-col items-stretch gap-1">
+            {onApplyInstruction && (
+              <button
+                onClick={() => void apply()}
+                disabled={!aiConfigured || busy || !input.trim()}
+                title={t("composer.chat.applyTitle")}
+                className="inline-flex h-7 items-center justify-center gap-1 rounded-lg bg-accent px-2.5 text-xs font-medium text-accent-fg transition-opacity disabled:opacity-40"
+              >
+                {applying ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Wand2 className="size-3.5" />
+                )}
+                {t("composer.chat.apply")}
+              </button>
             )}
-          </button>
+            <button
+              onClick={() => void send()}
+              disabled={!aiConfigured || busy || !input.trim()}
+              title={onApplyInstruction ? t("composer.chat.askTitle") : t("composer.chat.send")}
+              className={cn(
+                "inline-flex h-7 items-center justify-center gap-1 rounded-lg px-2.5 text-xs font-medium transition-opacity disabled:opacity-40",
+                onApplyInstruction
+                  ? "border border-border text-fg-muted hover:text-fg"
+                  : "bg-accent text-accent-fg",
+              )}
+            >
+              {streaming ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : onApplyInstruction ? (
+                t("composer.chat.ask")
+              ) : (
+                <ArrowUp className="size-4" />
+              )}
+            </button>
+          </div>
         </div>
       </div>
     </div>
