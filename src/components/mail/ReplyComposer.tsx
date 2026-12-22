@@ -831,11 +831,15 @@ export function ReplyComposer({
     setRichProposal(null);
   }
 
-  async function runSuggest(instruction: string, scope: "selection" | "whole") {
-    if (!instruction.trim() || busy || reviewing) return;
+  async function runSuggest(
+    instruction: string,
+    scope: "selection" | "whole",
+    chat?: { role: "user" | "assistant"; content: string }[],
+  ): Promise<{ changes: number; ai: boolean } | null> {
+    if (!instruction.trim() || busy || reviewing) return null;
     if (richMode) {
       void runSuggestRich(instruction);
-      return;
+      return null;
     }
     const sel = scope === "selection" && selectionText ? selectionText : null;
     // 引用は編集領域の外（read-only）に置いたので、エディタ内容＝自分の本文(head)。
@@ -859,6 +863,7 @@ export function ReplyComposer({
           instruction,
           selection: sel ? { start: 0, end: 0, text: sel } : undefined,
           subject, // blank → the AI proposes one alongside the revision
+          chat, // 「対話で直す」の直前までのやりとり（文脈）。添削レールからは undefined。
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -890,12 +895,14 @@ export function ReplyComposer({
         if (proposedSubject) setNote(t("composer.toast.subjectAlsoSuggested"));
         editorRef.current?.loadReview(segs);
       }
+      return { changes, ai: data.ai !== false };
     } catch (e) {
       setNote(
         (e as Error).name === "AbortError"
           ? t("composer.toast.suggestCancelled")
           : `${t("composer.toast.suggestFailed")}${(e as Error).message && (e as Error).message !== t("composer.toast.suggestFailed") ? `: ${(e as Error).message}` : ""}`,
       );
+      return null;
     } finally {
       setBusy(false);
     }
@@ -2063,6 +2070,12 @@ export function ReplyComposer({
             contextMessages={chatContext}
             getDraft={getDraftText}
             aiConfigured={aiConfigured}
+            onApplyInstruction={
+              // プレーン本文モードのみ対話適用を有効化（リッチは Phase 2）。
+              richMode
+                ? undefined
+                : (instruction, chat) => runSuggest(instruction, "whole", chat)
+            }
           />
         )}
       </div>

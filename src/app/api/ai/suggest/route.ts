@@ -20,10 +20,15 @@ interface Body {
   selection?: { start: number; end: number; text: string };
   /** Current subject line — blank means "please propose one too". */
   subject?: string;
+  /** 直前までの「対話で直す」会話。指示の文脈（「じゃあ結びも柔らかく」等）を
+   *  解決するために渡す。本文は触らない相談ターンも含みうる。 */
+  chat?: { role: "user" | "assistant"; content: string }[];
 }
 
 export async function POST(req: Request) {
-  const { email, draft, instruction, selection, subject } = (await req.json()) as Body;
+  const { email, draft, instruction, selection, subject, chat } = (await req.json()) as Body;
+  // 直前の会話は上限を設けて渡す（長い相談履歴でトークンを食い潰さない）。
+  const recentChat = (chat ?? []).slice(-8);
   const cfg = await loadActiveAIConfig();
 
   // No key: return the draft unchanged → client computes "変更なし".
@@ -55,11 +60,16 @@ export async function POST(req: Request) {
         email?.body,
         email?.from.name,
         ...(email?.to?.map((t) => t.name) ?? []),
+        ...recentChat.map((m) => m.content),
       ]);
     }
     const maskedDraft = cfg.piiMask ? masker.mask(draft) : draft;
     const maskedEmail = cfg.piiMask && email ? masker.maskEmail(email) : email;
     const maskedSel = cfg.piiMask && selection?.text ? masker.mask(selection.text) : selection?.text;
+    const maskedChat = recentChat.map((m) => ({
+      role: m.role,
+      content: cfg.piiMask ? masker.mask(m.content) : m.content,
+    }));
     const scope = maskedSel
       ? [
           "【重要】修正してよいのは次の「対象範囲」だけです。それ以外は一字一句変更しないでください。",
@@ -75,6 +85,15 @@ export async function POST(req: Request) {
       "以下のメール下書きを、指示に従って修正してください。",
       scope,
       writingNoteBlock(writingNote, teamRules),
+      ...(maskedChat.length
+        ? [
+            "",
+            "--- 直前までのやりとり（文脈。最新の指示はこの流れを踏まえる） ---",
+            ...maskedChat.map(
+              (m) => `${m.role === "user" ? "ユーザー" : "アシスタント"}: ${m.content}`,
+            ),
+          ]
+        : []),
       "",
       `指示: ${instruction}`,
       ...(needSubject
