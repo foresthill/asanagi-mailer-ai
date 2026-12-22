@@ -559,7 +559,32 @@ async fn check_update_interactive(handle: tauri::AppHandle) {
         }
         Err(e) => {
             log::warn!("manual update check failed: {e}");
-            let m = "更新を確認できませんでした（オフラインの可能性があります）。";
+            // Split the former catch-all ("offline の可能性") into cause-specific
+            // messages. The non-obvious case is TargetNotFound: the latest
+            // release exists but carries no bundle for this OS/CPU — e.g. a
+            // desktop build whose macOS job was cancelled, so latest.json ships
+            // without the darwin target. That is NOT an offline problem, and the
+            // old wording misled the user. Only genuine network errors keep the
+            // offline wording.
+            use tauri_plugin_updater::Error as UpErr;
+            let m = match &e {
+                UpErr::TargetNotFound(_) | UpErr::TargetsNotFound(_) => {
+                    "最新リリースにこの環境（OS / CPU）向けの配布が見つかりませんでした。配信側のビルドが未完了の可能性があります。"
+                }
+                UpErr::Reqwest(_) | UpErr::Network(_) => {
+                    "更新サーバに接続できませんでした（オフラインの可能性があります）。"
+                }
+                UpErr::ReleaseNotFound => {
+                    "最新リリース情報が見つかりませんでした（配信側が準備中の可能性があります）。"
+                }
+                UpErr::Serialization(_) | UpErr::Semver(_) | UpErr::UrlParse(_) => {
+                    "更新情報の形式が正しくありませんでした。"
+                }
+                UpErr::UnsupportedOs | UpErr::UnsupportedArch => {
+                    "この OS / CPU は自動更新に対応していません。"
+                }
+                _ => "更新を確認できませんでした。",
+            };
             notify_web(&handle, m);
             notify_native(&handle, "アップデート", m);
         }
