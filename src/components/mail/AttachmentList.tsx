@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { Download, DownloadCloud, Eye, FileArchive, Loader2, Paperclip } from "lucide-react";
+import { useRef, useState } from "react";
+import { Download, DownloadCloud, Eye, FileArchive, Loader2, Paperclip, X } from "lucide-react";
 import JSZip from "jszip";
 import type { Attachment } from "@/lib/types";
 import { getDownloadAsk, getDownloadDir } from "@/lib/download-prefs";
@@ -82,6 +82,25 @@ export function AttachmentList({
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [preview, setPreview] = useState<Attachment | null>(null);
+  /** In-flight bulk save/zip progress (done/total), or null when idle. */
+  const [bulk, setBulk] = useState<{ mode: "save" | "zip"; done: number; total: number } | null>(
+    null,
+  );
+  /** A bulk action awaiting confirmation (many files → confirm before firing). */
+  const [confirmMode, setConfirmMode] = useState<"save" | "zip" | null>(null);
+  /** Set to request cancelling the running bulk loop (checked between files). */
+  const cancelRef = useRef(false);
+  /** Confirm before a bulk action at/above this many files (误爆 = 地獄 対策). */
+  const CONFIRM_THRESHOLD = 5;
+
+  function startBulk(mode: "save" | "zip") {
+    if (attachments.length >= CONFIRM_THRESHOLD) setConfirmMode(mode);
+    else void (mode === "zip" ? downloadZip() : downloadAll());
+  }
+
+  function cancelBulk() {
+    cancelRef.current = true;
+  }
 
   /** Fetch one attachment's bytes on demand (never cached locally). */
   async function fetchBlob(att: Attachment): Promise<Blob> {
@@ -159,42 +178,62 @@ export function AttachmentList({
   }
 
   /** Download every attachment as separate files (each saved individually).
-   *  Sequential with a short gap so the browser doesn't drop rapid-fire saves. */
+   *  Sequential with a short gap so the browser doesn't drop rapid-fire saves.
+   *  Shows progress and can be cancelled mid-run (checked between files). */
   async function downloadAll() {
+    cancelRef.current = false;
+    const total = attachments.length;
     setBusy("*");
+    setBulk({ mode: "save", done: 0, total });
     const failed: string[] = [];
     let saved = 0;
-    for (const att of attachments) {
+    for (let i = 0; i < attachments.length; i++) {
+      if (cancelRef.current) break;
       try {
-        if ((await saveOne(att)) !== null) saved++;
-        await new Promise((r) => setTimeout(r, 250));
+        if ((await saveOne(attachments[i])) !== null) saved++;
       } catch {
-        failed.push(att.filename);
+        failed.push(attachments[i].filename);
       }
+      setBulk({ mode: "save", done: i + 1, total });
+      if (!cancelRef.current && i < attachments.length - 1)
+        await new Promise((r) => setTimeout(r, 250));
     }
+    const cancelled = cancelRef.current;
+    setBulk(null);
     setBusy(null);
-    if (saved > 0) toast(`${saved}件の添付を保存しました`);
+    if (saved > 0) toast(`${saved}件の添付を保存しました${cancelled ? "（中断）" : ""}`);
+    else if (cancelled) toast("保存を中断しました");
     if (failed.length) alert(`一部の添付を取得できませんでした:\n${failed.join("\n")}`);
   }
 
   /** Bundle every attachment into ONE .zip and save it (one file, one dialog).
    *  Zipping happens in-app (JSZip) so bytes never leave the device beyond the
-   *  same-origin attachment fetch — keeps the local-first guarantee. */
+   *  same-origin attachment fetch — keeps the local-first guarantee. The fetch
+   *  phase shows progress and can be cancelled (no partial zip is saved). */
   async function downloadZip() {
+    cancelRef.current = false;
+    const total = attachments.length;
     setBusy("zip");
+    setBulk({ mode: "zip", done: 0, total });
     const failed: string[] = [];
     try {
       const zip = new JSZip();
       const used = new Map<string, number>();
       let added = 0;
-      for (const att of attachments) {
+      for (let i = 0; i < attachments.length; i++) {
+        if (cancelRef.current) break;
         try {
-          const blob = await fetchBlob(att);
-          zip.file(uniqueName(att.filename, used), blob);
+          const blob = await fetchBlob(attachments[i]);
+          zip.file(uniqueName(attachments[i].filename, used), blob);
           added++;
         } catch {
-          failed.push(att.filename);
+          failed.push(attachments[i].filename);
         }
+        setBulk({ mode: "zip", done: i + 1, total });
+      }
+      if (cancelRef.current) {
+        toast("zip作成を中断しました");
+        return;
       }
       if (added === 0) {
         alert("添付を取得できませんでした");
@@ -209,6 +248,7 @@ export function AttachmentList({
     } catch (e) {
       alert(e instanceof Error ? e.message : "zipの作成に失敗しました");
     } finally {
+      setBulk(null);
       setBusy(null);
     }
   }
@@ -222,34 +262,68 @@ export function AttachmentList({
           添付ファイル {attachments.length}件
         </p>
         {attachments.length > 1 ? (
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={downloadAll}
-              disabled={busy !== null}
-              title="添付を1つずつ個別ファイルで保存"
-              className="flex items-center gap-1 rounded-md border border-border bg-bg px-2 py-0.5 text-[11px] text-fg-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
-            >
-              {busy === "*" ? (
-                <Loader2 className="size-3 animate-spin" />
-              ) : (
+          bulk ? (
+            // Running: live progress + cancel (全キャンセル).
+            <div className="flex items-center gap-2 text-[11px] text-fg-muted">
+              <Loader2 className="size-3 animate-spin" />
+              <span>
+                {bulk.mode === "zip" ? "zipにまとめ中" : "保存中"} {bulk.done}/{bulk.total}
+              </span>
+              <button
+                onClick={cancelBulk}
+                title="残りの保存を中止"
+                className="flex items-center gap-1 rounded-md border border-border bg-bg px-2 py-0.5 text-fg-muted transition-colors hover:border-high hover:text-high"
+              >
+                <X className="size-3" />
+                {bulk.mode === "zip" ? "キャンセル" : "全てキャンセル"}
+              </button>
+            </div>
+          ) : confirmMode ? (
+            // Confirm before firing a many-file bulk action (誤爆対策).
+            <div className="flex flex-wrap items-center gap-2 text-[11px] text-fg-muted">
+              <span>
+                {attachments.length}件を
+                {confirmMode === "zip" ? "zipにまとめて保存" : "個別に保存"}します。よろしいですか？
+              </span>
+              <button
+                onClick={() => {
+                  const m = confirmMode;
+                  setConfirmMode(null);
+                  void (m === "zip" ? downloadZip() : downloadAll());
+                }}
+                className="rounded-md border border-border bg-bg px-2 py-0.5 text-fg-muted transition-colors hover:border-accent hover:text-accent"
+              >
+                実行
+              </button>
+              <button
+                onClick={() => setConfirmMode(null)}
+                className="rounded-md px-2 py-0.5 text-fg-subtle transition-colors hover:text-fg"
+              >
+                やめる
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => startBulk("save")}
+                disabled={busy !== null}
+                title="添付を1つずつ個別ファイルで保存"
+                className="flex items-center gap-1 rounded-md border border-border bg-bg px-2 py-0.5 text-[11px] text-fg-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
+              >
                 <DownloadCloud className="size-3" />
-              )}
-              全てダウンロード
-            </button>
-            <button
-              onClick={downloadZip}
-              disabled={busy !== null}
-              title="添付を1つのzipにまとめて保存"
-              className="flex items-center gap-1 rounded-md border border-border bg-bg px-2 py-0.5 text-[11px] text-fg-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
-            >
-              {busy === "zip" ? (
-                <Loader2 className="size-3 animate-spin" />
-              ) : (
+                全てダウンロード
+              </button>
+              <button
+                onClick={() => startBulk("zip")}
+                disabled={busy !== null}
+                title="添付を1つのzipにまとめて保存"
+                className="flex items-center gap-1 rounded-md border border-border bg-bg px-2 py-0.5 text-[11px] text-fg-muted transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
+              >
                 <FileArchive className="size-3" />
-              )}
-              zipでまとめる
-            </button>
-          </div>
+                zipでまとめる
+              </button>
+            </div>
+          )
         ) : null}
       </div>
       <div className="flex flex-wrap gap-2">
