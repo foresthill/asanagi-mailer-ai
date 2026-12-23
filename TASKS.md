@@ -9,11 +9,8 @@
 
 ## 添付ファイルまわり（2026-12-23 要望）
 
-- [ ] **添付のプレビュー表示（ダウンロードと併設）**
-  - いま: `src/components/mail/AttachmentList.tsx` はチップ＝クリックでダウンロードのみ。
-  - やること: チップに「プレビュー」導線を足し、画像 / PDF をアプリ内モーダルで表示。**ダウンロードは残す**（両方出す）。
-  - 取得は既存の `GET /api/emails/{id}/attachment/{attId}`（blob）を流用し object URL で表示。
-  - 要検証 ⚠️: ブラウザ(dev)は object URL + `iframe`/`img` で容易。ただし **Tauri の WKWebView で PDF の blob 表示が効くかは未検証**（効かなければ一時ファイルに書き出して OS 既定アプリで開く等の代替）。画像は表示できる見込み。
+- [x] **添付のプレビュー表示（ダウンロードと併設）** — PR #573。`AttachmentPreview.tsx` を新設（300行ルールで分割）。チップのクリックで画像/PDF をアプリ内モーダル表示、プレビュー対応チップには末尾に DL アイコンを併設（**両方出す**）。取得は既存 `GET /api/emails/{id}/attachment/{attId}`（blob）を流用し object URL で表示（端末キャッシュしない＝local-first維持）。Esc/背景クリックで閉じる。
+  - 残課題 ⚠️（未検証）: 実機でのプレビュー描画。特に **Tauri WKWebView の PDF blob インライン表示は不確実**。表示されない場合に備え、モーダル footer に「ダウンロードしてお使いください」のフォールバックを明記済み。効かないと判明したら一時ファイル書き出し→OS既定アプリで開く等に切替。
 
 - [x] **ダウンロード直後に「開く」を出す** — PR #572。自己完結の `open_path`（open/xdg-open/start・capability追加不要）＋保存後「開く/閉じる」ネイティブダイアログ `notify_saved_with_open`。desktop+Saveダイアログ時に表示。⚠️ 実機は配布ビルドで要確認。
 
