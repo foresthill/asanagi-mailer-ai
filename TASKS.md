@@ -28,6 +28,17 @@
 
 ---
 
+## エディタ / IME（2026-12-23 報告）
+
+- [ ] **サードパーティ/開発中IMEで日本語入力すると本文が崩れる**（`src/components/mail/tiptap/RichEditor.tsx` ほか）
+  - 現象: 開発中の IME で変換中にエディタの文字が崩壊・混入する。**macOS ことえりでは再現しない**。あわせてエディタが重く、画面更新に引っかかりがある。
+  - 既知の下地: RichEditor は「変換中に `setContent` すると変換中テキストが消える」ため compositionend まで適用を遅延するガードを持つ（`RichEditor.tsx:218-241`）。IME 確定 Enter の誤爆対策は `tiptap/imeEnter.ts`。
+  - 仮説 ⚠️（未検証・該当IMEでの実機再現が必要）: 遅い IME ほど変換ウィンドウが長く、**ガードされていない経路の再描画/書き戻し（`onUpdate` ごとの親再レンダや setContent 以外のstate反映）が変換中に差し込まれ**て崩れる。ことえりは確定が速く窓が短いので踏みにくい。
+  - 「重い/画面更新に問題」はツールバーの `backdrop-blur`（`RichEditor.tsx:289`）等 WKWebView の描画コストも疑わしい（既知: [[asanagi-wkwebview-editor]] の backdrop-filter 仮説・#533）。IME 崩壊と重さは別要因の可能性もあるので切り分ける。
+  - 調査方針: ①該当IMEで compositionstart/update/end と React 再レンダ/`onUpdate`/`setContent` の発火順をログ化 → ②変換中は親state反映・装飾更新も止める（Enterガードと同様に composing 中はガード）→ ③重さは backdrop-blur 無効化で体感変化を確認。
+
+---
+
 ## その他（この作業中に挙がったもの）
 
 - [x] **更新確認エラーの原因別出し分け** — 実装済 / PR #570。`TargetNotFound`（該当 OS 向け配布欠落）と本当のオフライン（`Reqwest`/`Network`）を区別。以前は全失敗を一律「オフラインの可能性」と表示していた。
