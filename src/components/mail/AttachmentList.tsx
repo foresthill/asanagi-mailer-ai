@@ -1,10 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { Download, DownloadCloud, FileArchive, Loader2, Paperclip } from "lucide-react";
+import { Download, DownloadCloud, Eye, FileArchive, Loader2, Paperclip } from "lucide-react";
 import JSZip from "jszip";
 import type { Attachment } from "@/lib/types";
 import { getDownloadAsk, getDownloadDir } from "@/lib/download-prefs";
+import { AttachmentPreview, isPreviewable } from "./AttachmentPreview";
 
 /** True inside the Tauri desktop app (where blob `<a download>` is a no-op). */
 function isDesktopApp(): boolean {
@@ -80,6 +81,7 @@ export function AttachmentList({
   bare?: boolean;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
+  const [preview, setPreview] = useState<Attachment | null>(null);
 
   /** Fetch one attachment's bytes on demand (never cached locally). */
   async function fetchBlob(att: Attachment): Promise<Blob> {
@@ -212,6 +214,7 @@ export function AttachmentList({
   }
 
   return (
+    <>
     <div className={bare ? "" : "mt-5 rounded-xl border border-border bg-surface px-3.5 py-2.5"}>
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
         <p className="flex items-center gap-1.5 text-xs font-medium text-fg-muted">
@@ -250,24 +253,54 @@ export function AttachmentList({
         ) : null}
       </div>
       <div className="flex flex-wrap gap-2">
-        {attachments.map((att) => (
-          <button
-            key={att.id}
-            onClick={() => download(att)}
-            disabled={busy !== null}
-            title={`${att.filename} をダウンロード`}
-            className="flex max-w-full items-center gap-2 rounded-lg border border-border bg-bg px-3 py-1.5 text-left text-xs transition-colors hover:border-accent hover:text-accent disabled:opacity-60"
-          >
-            {busy === att.id ? (
-              <Loader2 className="size-4 shrink-0 animate-spin" />
-            ) : (
-              <Download className="size-4 shrink-0 text-fg-subtle" />
-            )}
-            <span className="min-w-0 truncate">{att.filename}</span>
-            {att.size ? <span className="shrink-0 text-fg-subtle">{fmtSize(att.size)}</span> : null}
-          </button>
-        ))}
+        {attachments.map((att) => {
+          const canPreview = isPreviewable(att);
+          return (
+            <div
+              key={att.id}
+              className="flex max-w-full items-center rounded-lg border border-border bg-bg text-xs transition-colors hover:border-accent"
+            >
+              <button
+                onClick={() => (canPreview ? setPreview(att) : download(att))}
+                disabled={busy !== null}
+                title={canPreview ? `${att.filename} をプレビュー` : `${att.filename} をダウンロード`}
+                className="flex min-w-0 items-center gap-2 px-3 py-1.5 text-left transition-colors hover:text-accent disabled:opacity-60"
+              >
+                {busy === att.id ? (
+                  <Loader2 className="size-4 shrink-0 animate-spin" />
+                ) : canPreview ? (
+                  <Eye className="size-4 shrink-0 text-fg-subtle" />
+                ) : (
+                  <Download className="size-4 shrink-0 text-fg-subtle" />
+                )}
+                <span className="min-w-0 truncate">{att.filename}</span>
+                {att.size ? (
+                  <span className="shrink-0 text-fg-subtle">{fmtSize(att.size)}</span>
+                ) : null}
+              </button>
+              {canPreview ? (
+                <button
+                  onClick={() => download(att)}
+                  disabled={busy !== null}
+                  title={`${att.filename} をダウンロード`}
+                  className="mr-1 grid size-7 shrink-0 place-items-center rounded-md text-fg-subtle transition-colors hover:text-accent disabled:opacity-60"
+                >
+                  <Download className="size-3.5" />
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
       </div>
     </div>
+      {preview ? (
+        <AttachmentPreview
+          emailId={emailId}
+          att={preview}
+          onClose={() => setPreview(null)}
+          onDownload={download}
+        />
+      ) : null}
+    </>
   );
 }
