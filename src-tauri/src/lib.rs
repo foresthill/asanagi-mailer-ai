@@ -1005,7 +1005,7 @@ async fn save_file_dialog(
     app: tauri::AppHandle,
     filename: String,
     bytes: Vec<u8>,
-) -> Result<bool, String> {
+) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     // blocking_* is safe here: async commands run off the main thread.
     let picked = app
@@ -1014,13 +1014,75 @@ async fn save_file_dialog(
         .set_file_name(&filename)
         .blocking_save_file();
     match picked {
+        // Return the ACTUAL saved path so the UI can report the real filename
+        // (the user may have renamed it in the dialog) and offer to open it.
         Some(fp) => {
             let path = fp.into_path().map_err(|e| e.to_string())?;
             std::fs::write(&path, &bytes).map_err(|e| e.to_string())?;
-            Ok(true)
+            Ok(Some(path.to_string_lossy().into_owned()))
         }
-        None => Ok(false),
+        // None = user cancelled the Save dialog — not an error.
+        None => Ok(None),
     }
+}
+
+/// Open a file (or folder) with the OS default application. Used right after an
+/// attachment is saved so the user can open it immediately. The path is one we
+/// just wrote via the Save dialog / download folder — not arbitrary web input.
+fn open_path_impl(path: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        std::process::Command::new("open")
+            .arg(path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "windows")]
+    {
+        // `start` needs an (empty) title arg first so a quoted path isn't taken as the title.
+        std::process::Command::new("cmd")
+            .args(["/C", "start", "", path])
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        std::process::Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn open_path(path: String) -> Result<(), String> {
+    open_path_impl(&path)
+}
+
+/// After an attachment is saved, show a native notice with the ACTUAL saved
+/// filename and an「開く」/「閉じる」choice; 開く opens the file with the OS default
+/// app. Non-blocking (like the updater dialogs) — the callback does the open.
+#[tauri::command]
+async fn notify_saved_with_open(handle: tauri::AppHandle, name: String, path: String) {
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+    let msg = format!("「{name}」を保存しました。");
+    handle
+        .dialog()
+        .message(msg)
+        .title("保存しました")
+        .kind(MessageDialogKind::Info)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            "開く".to_string(),
+            "閉じる".to_string(),
+        ))
+        .show(move |open| {
+            if open {
+                if let Err(e) = open_path_impl(&path) {
+                    log::warn!("open saved file failed: {e}");
+                }
+            }
+        });
 }
 
 /// Save attachment bytes directly into a folder (no dialog) — used when the user
@@ -1125,6 +1187,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             save_file_dialog,
             save_file_to_dir,
+            open_path,
+            notify_saved_with_open,
             pick_folder,
             open_external,
             rebuild_menu
