@@ -40,6 +40,13 @@ function zipBaseName(subject?: string): string {
   return cleaned || "添付ファイル";
 }
 
+/** Last path segment of a saved path (handles both `/` and `\`). For a browser
+ *  download `saveBlob` returns the bare filename, so this is a no-op there. */
+function baseName(pathOrName: string): string {
+  const i = Math.max(pathOrName.lastIndexOf("/"), pathOrName.lastIndexOf("\\"));
+  return i >= 0 ? pathOrName.slice(i + 1) : pathOrName;
+}
+
 /** Make a filename unique within a set (for the zip): `name.ext` → `name (2).ext`. */
 function uniqueName(name: string, used: Map<string, number>): string {
   const base = name || "attachment";
@@ -85,22 +92,24 @@ export function AttachmentList({
   /** Save a blob as a file. Browser: fetch+Blob anchor (embedded-app safe).
    *  Desktop (Tauri): the WebView ignores blob `<a download>`, so hand the bytes
    *  to the native Save dialog / download folder instead.
-   *  Returns true if saved, false if the user cancelled. */
-  async function saveBlob(blob: Blob, filename: string): Promise<boolean> {
+   *  Returns the saved reference, or null if the user cancelled:
+   *   - Desktop: the ACTUAL saved absolute path (the user may have renamed it in
+   *     the Save dialog) — used for the real-name toast and the「開く」action.
+   *   - Browser: the filename (no path is available for an anchor download). */
+  async function saveBlob(blob: Blob, filename: string): Promise<string | null> {
     if (isDesktopApp()) {
       const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
       const { invoke } = await import("@tauri-apps/api/core");
       if (!getDownloadAsk()) {
         // Direct-save to the default folder (no dialog). Returns the saved path.
-        await invoke<string>("save_file_to_dir", {
+        return await invoke<string>("save_file_to_dir", {
           dir: getDownloadDir(),
           filename,
           bytes,
         });
-        return true;
       }
-      // Returns false if the user cancelled the Save dialog — not an error.
-      return await invoke<boolean>("save_file_dialog", { filename, bytes });
+      // Returns the saved path, or null if the user cancelled — not an error.
+      return await invoke<string | null>("save_file_dialog", { filename, bytes });
     }
 
     const objectUrl = URL.createObjectURL(blob);
@@ -111,18 +120,35 @@ export function AttachmentList({
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(objectUrl);
-    return true;
+    return filename;
   }
 
-  /** Save one attachment's bytes as a file. */
-  async function saveOne(att: Attachment): Promise<boolean> {
+  /** Save one attachment's bytes as a file. Returns the saved path/name, or null. */
+  async function saveOne(att: Attachment): Promise<string | null> {
     return saveBlob(await fetchBlob(att), att.filename);
+  }
+
+  /** Report a completed save. On desktop with the Save dialog enabled, `saved` is
+   *  the real saved path: show a native「保存しました」notice with an「開く」action
+   *  (opens the file with the OS default app). Otherwise just toast the real name.
+   *  `saved` must be non-null (caller handled the cancel case). */
+  async function notifySaved(saved: string) {
+    const name = baseName(saved);
+    // Only the dialog-save path gives a real filesystem path worth opening; the
+    // direct-save ("don't ask") path and the browser keep the quiet toast.
+    if (isDesktopApp() && getDownloadAsk()) {
+      const { invoke } = await import("@tauri-apps/api/core");
+      await invoke("notify_saved_with_open", { name, path: saved });
+    } else {
+      toast(`「${name}」を保存しました`);
+    }
   }
 
   async function download(att: Attachment) {
     setBusy(att.id);
     try {
-      if (await saveOne(att)) toast(`「${att.filename}」を保存しました`);
+      const saved = await saveOne(att);
+      if (saved !== null) await notifySaved(saved);
     } catch (e) {
       alert(e instanceof Error ? e.message : "ダウンロードに失敗しました");
     } finally {
@@ -138,7 +164,7 @@ export function AttachmentList({
     let saved = 0;
     for (const att of attachments) {
       try {
-        if (await saveOne(att)) saved++;
+        if ((await saveOne(att)) !== null) saved++;
         await new Promise((r) => setTimeout(r, 250));
       } catch {
         failed.push(att.filename);
@@ -174,8 +200,9 @@ export function AttachmentList({
       }
       const zipBlob = await zip.generateAsync({ type: "blob" });
       // Default the zip name to the mail subject (editable in the Save dialog).
-      if (await saveBlob(zipBlob, `${zipBaseName(subject)}.zip`))
-        toast(`${added}件をzipにまとめました`);
+      const saved = await saveBlob(zipBlob, `${zipBaseName(subject)}.zip`);
+      // Single resulting file → same real-name/「開く」treatment as one attachment.
+      if (saved !== null) await notifySaved(saved);
       if (failed.length) alert(`一部の添付を取得できませんでした:\n${failed.join("\n")}`);
     } catch (e) {
       alert(e instanceof Error ? e.message : "zipの作成に失敗しました");
