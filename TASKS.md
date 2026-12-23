@@ -15,16 +15,9 @@
   - 取得は既存の `GET /api/emails/{id}/attachment/{attId}`（blob）を流用し object URL で表示。
   - 要検証 ⚠️: ブラウザ(dev)は object URL + `iframe`/`img` で容易。ただし **Tauri の WKWebView で PDF の blob 表示が効くかは未検証**（効かなければ一時ファイルに書き出して OS 既定アプリで開く等の代替）。画像は表示できる見込み。
 
-- [ ] **ダウンロード直後に「開く」を出す**
-  - いま: 保存後はトースト文言のみ（`AttachmentList.tsx` の `download()` → `toast("…を保存しました")`）。
-  - やること: 保存完了通知に「開く」アクションを付け、押すと保存先ファイルを OS 既定アプリで開く。
-  - 必要: Tauri 側に「パスを開く」コマンド（`@tauri-apps/plugin-opener` 等、導入可否を要確認）。トースト（`asanagi:toast`）はアクションボタン非対応のため、アクション付きトーストか小さなネイティブダイアログへ拡張。
+- [x] **ダウンロード直後に「開く」を出す** — PR #572。自己完結の `open_path`（open/xdg-open/start・capability追加不要）＋保存後「開く/閉じる」ネイティブダイアログ `notify_saved_with_open`。desktop+Saveダイアログ時に表示。⚠️ 実機は配布ビルドで要確認。
 
-- [ ] **保存メッセージを「実際に保存したファイル名」で出す**
-  - いま: `download()` のトーストは元の `att.filename` 固定。Save ダイアログで名前を変えても元名のまま。
-  - やること: 保存ダイアログが返す実パスの basename を使い `「<実ファイル名>」を保存しました` と出す。
-  - 必要: `src-tauri/src/lib.rs` の `save_file_dialog` コマンドの戻り値を `bool` → 保存パス `String`（キャンセル時は空 / null）に変更し、`AttachmentList.tsx` の `saveBlob`/`download` を実名ベースに。`save_file_to_dir` は既にパスを返す。
-  - 関連: 上の「開く」もこの戻り値（保存パス）を使う。まとめて実装すると綺麗。
+- [x] **保存メッセージを「実際に保存したファイル名」で出す** — PR #572。`save_file_dialog` の戻り値を `bool`→`Option<String>`（実パス）に変更し、basename を表示（Saveダイアログで改名した名前が出る）。direct-save/ブラウザも実名トースト。
 
 ---
 
