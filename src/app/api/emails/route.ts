@@ -152,7 +152,7 @@ export async function GET(req: Request) {
     // in the background (stale-while-revalidate). stale = all targets.
     if (url.searchParams.get("cached") === "1") {
       const lists = targets.map((a) =>
-        markReplied(a.key, cachedList([a.key], mbox)).map((e) =>
+        markReplied(a.key, cachedList([a.key], mbox, LIST_CAP)).map((e) =>
           tag(a.key, e),
         ),
       );
@@ -208,7 +208,7 @@ export async function GET(req: Request) {
             "fetch",
             `${a.key}: 取得失敗、キャッシュを表示: ${errMsg(err)}`,
           );
-          return markReplied(a.key, cachedList([a.key], mbox)).map((e) =>
+          return markReplied(a.key, cachedList([a.key], mbox, LIST_CAP)).map((e) =>
             tag(a.key, e),
           );
         }

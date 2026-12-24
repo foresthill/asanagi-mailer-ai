@@ -8,6 +8,7 @@
  * the spinner stops, and the UI falls back to the local cache (local-first).
  *
  * On timeout the promise rejects with an AbortError (name === "AbortError").
+ * A caller-supplied `init.signal` cancels the request early the same way.
  */
 export async function fetchWithTimeout(
   url: string,
@@ -16,11 +17,29 @@ export async function fetchWithTimeout(
 ): Promise<Response> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
+  const outer = init.signal;
+  const cancel = () => ctrl.abort();
+  if (outer?.aborted) cancel();
+  else outer?.addEventListener("abort", cancel, { once: true });
   try {
     return await fetch(url, { ...init, signal: ctrl.signal });
   } finally {
     clearTimeout(timer);
+    outer?.removeEventListener("abort", cancel);
   }
+}
+
+/**
+ * Hand a request slot to a newer request: aborts the previous one and returns
+ * the new signal. The webview opens only ~6 connections to the local server, so
+ * a few abandoned requests (dead mail server / unreachable AI) would otherwise
+ * make even the instant SQLite reads wait in line. The server still finishes
+ * the work it already started (mark-as-read, cache write-through).
+ */
+export function takeOver(slot: { current: AbortController | null }): AbortSignal {
+  slot.current?.abort();
+  slot.current = new AbortController();
+  return slot.current.signal;
 }
 
 /**
@@ -32,3 +51,4 @@ export async function fetchWithTimeout(
 export const CACHE_FETCH_TIMEOUT_MS = 10_000;
 export const LIST_FETCH_TIMEOUT_MS = 30_000;
 export const OPEN_FETCH_TIMEOUT_MS = 45_000;
+export const CLASSIFY_TIMEOUT_MS = 30_000;
