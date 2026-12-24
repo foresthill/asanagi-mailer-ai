@@ -24,6 +24,8 @@ import { ConnectionStatusChip } from "./ConnectionStatusChip";
 import { reportNet } from "@/lib/net-health";
 import {
   fetchWithTimeout,
+  takeOver,
+  CLASSIFY_TIMEOUT_MS,
   CACHE_FETCH_TIMEOUT_MS,
   LIST_FETCH_TIMEOUT_MS,
   OPEN_FETCH_TIMEOUT_MS,
@@ -1342,21 +1344,52 @@ export function MailApp({
   // Newest request wins: a slow live response must never overwrite a fresher
   // folder/account the user has since switched to.
   const listReq = useRef(0);
+  const listInFlight = useRef<{ key: string; ctrl: AbortController } | null>(null);
+  // Which view `emails` currently holds, and the last list of the other views, so
+  // a list we already have is never hidden behind the skeleton.
+  const shownList = useRef<string | null>(null);
+  const keptLists = useRef(new Map<string, Email[]>());
   const loadList = useCallback(
-    async (f: FolderView, acct: string, opts?: { silent?: boolean }) => {
+    async (
+      f: FolderView,
+      acct: string,
+      opts?: { silent?: boolean; joinInFlight?: boolean },
+    ) => {
+      // "vip" / "starred" are filtered VIEWS over the inbox — fetch the inbox and
+      // narrow it client-side (vip = sender labeled 重要取引先). "starred" keeps its
+      // own server path (\Flagged). Everything else maps 1:1 to a server folder.
+      const reqState: FolderView = f === "vip" ? "inbox" : f;
+      const listKey = `${reqState}|${acct}`;
+      // 同じ一覧を取得中なら相乗りする（遅い回線でウィンドウを行き来するたびに
+      // 取得をやり直すと、いつまでも終わらない）。
+      if (opts?.joinInFlight && listInFlight.current?.key === listKey) return;
       const token = ++listReq.current;
-      // silent＝一覧を「待たせずに」裏で最新化する更新（タブから戻った／ウィンドウ
-      // 再フォーカス等）。スピナー/リフレッシュ表示を出さず、キャッシュ即描画→ライブ
-      // 差し替えだけを行う。一覧はタブ非依存の共有ビューなので、ユーザーを待たせずに
-      // 常に最新であるべき、という原則（ユーザー指摘 2026-12-16）。
-      if (!opts?.silent) {
-        setLoading(true);
-        setRefreshing(true);
+      // 追い越した取得は中断する。放置すると最大30秒ブラウザの接続枠を占有し、
+      // ローカルキャッシュの読み出しまで順番待ちになる。
+      listInFlight.current?.ctrl.abort();
+      const ctrl = new AbortController();
+      listInFlight.current = { key: listKey, ctrl };
+
+      // 骨組み表示は「この一覧をまだ一度も持っていない」ときだけ。手元にあれば
+      // ネットワークに関係なく即座に出し、更新は裏で行う。
+      if (shownList.current !== listKey) {
+        if (shownList.current)
+          keptLists.current.set(shownList.current, emailsRef.current);
+        const kept = keptLists.current.get(listKey);
+        shownList.current = kept ? listKey : null;
+        if (kept) setEmails(kept);
+        setLoading(!kept);
       }
+      // silent＝一覧を「待たせずに」裏で最新化する更新（タブから戻った／ウィンドウ
+      // 再フォーカス等）。リフレッシュ表示を出さない。一覧はタブ非依存の共有ビュー
+      // なので、ユーザーを待たせずに常に最新であるべき（ユーザー指摘 2026-12-16）。
+      if (!opts?.silent) setRefreshing(true);
       const apply = (data: { emails?: Email[]; accounts?: AccountInfo[] }) => {
         if (token !== listReq.current) return; // superseded
         const list: Email[] = data.emails ?? [];
         setEmails(list);
+        shownList.current = listKey;
+        setLoading(false);
         if (data.accounts) setAccounts(data.accounts);
         setCounts((c) => ({
           ...c,
@@ -1365,10 +1398,6 @@ export function MailApp({
           ...(f === "vip" ? {} : { [f]: list.filter((e) => !e.read || f !== "inbox").length }),
         }));
       };
-      // "vip" / "starred" are filtered VIEWS over the inbox — fetch the inbox and
-      // narrow it client-side (vip = sender labeled 重要取引先). "starred" keeps its
-      // own server path (\Flagged). Everything else maps 1:1 to a server folder.
-      const reqState: FolderView = f === "vip" ? "inbox" : f;
       const base = `/api/emails?state=${reqState}&account=${encodeURIComponent(acct)}`;
       // Parse defensively: a broken/empty response (e.g. dev server mid-rebuild)
       // must never throw a runtime error or wipe the visible list.
@@ -1378,21 +1407,29 @@ export function MailApp({
         // 1) Paint instantly from the local cache (no provider round-trip).
         try {
           const cdata = await readJson(
-            await fetchWithTimeout(`${base}&cached=1`, {}, CACHE_FETCH_TIMEOUT_MS),
+            await fetchWithTimeout(
+              `${base}&cached=1`,
+              { signal: ctrl.signal },
+              CACHE_FETCH_TIMEOUT_MS,
+            ),
           );
           if (token !== listReq.current) return;
           if (cdata && (cdata.emails ?? []).length) {
-            apply(cdata);
-            if (!opts?.silent) setLoading(false); // content is on screen; revalidate quietly
+            apply(cdata); // content is on screen; revalidate quietly
           }
         } catch {
           /* cache is best-effort; fall through to live */
         }
+        if (token !== listReq.current) return; // superseded while waiting
         // 2) Revalidate live and replace when it lands. Bounded by a timeout so a
         //    slow/unreachable IMAP server ends the spinner (→ keep the cached list)
         //    instead of turning forever (ユーザー要望: タイムアウトで必ず終わらせる)。
         const data = await readJson(
-          await fetchWithTimeout(base, {}, LIST_FETCH_TIMEOUT_MS),
+          await fetchWithTimeout(
+            base,
+            { signal: ctrl.signal },
+            LIST_FETCH_TIMEOUT_MS,
+          ),
         );
         if (token !== listReq.current) return;
         if (data) {
@@ -1409,7 +1446,12 @@ export function MailApp({
         /* network/parse failure → keep what's shown; the next load retries */
         if (token === listReq.current) reportNet(false, "list");
       } finally {
-        if (token === listReq.current && !opts?.silent) {
+        // 表示の後始末は「最後に走った取得」が必ず行う（silent でも）。以前は
+        // silent が通常の更新を追い越すと誰も解除せず、骨組みのまま固まっていた。
+        if (token === listReq.current) {
+          listInFlight.current = null;
+          // Nothing could be loaded: don't show another folder's mail here.
+          if (shownList.current !== listKey) setEmails([]);
           setLoading(false);
           setRefreshing(false); // live revalidation done
         }
@@ -1445,7 +1487,10 @@ export function MailApp({
     const revalidate = () => {
       if (document.visibilityState !== "visible") return;
       if (view !== "mail" || showSettings || showSweep) return;
-      loadList(folderRef.current, accountRef.current, { silent: true });
+      loadList(folderRef.current, accountRef.current, {
+        silent: true,
+        joinInFlight: true,
+      });
     };
     window.addEventListener("focus", revalidate);
     document.addEventListener("visibilitychange", revalidate);
@@ -1834,17 +1879,27 @@ export function MailApp({
     return () => window.removeEventListener("asanagi:mailto", onEvt);
   }, []);
 
+  // One slot each: opening the next mail lets go of the previous mail's requests.
+  const openSlot = useRef<AbortController | null>(null);
+  const threadSlot = useRef<AbortController | null>(null);
+  const classifySlot = useRef<AbortController | null>(null);
+
   const classify = useCallback(
     async (email: Email) => {
       if (email.importance) return;
       const token = ++classifyToken.current;
       setClassifying(true);
       try {
-        const res = await fetch("/api/ai/classify", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ email, locale }),
-        });
+        const res = await fetchWithTimeout(
+          "/api/ai/classify",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email, locale }),
+            signal: takeOver(classifySlot),
+          },
+          CLASSIFY_TIMEOUT_MS,
+        );
         const data = await res.json();
         if (token !== classifyToken.current) return; // a newer selection won
         const patch = {
@@ -1856,6 +1911,8 @@ export function MailApp({
         setEmails((list) =>
           list.map((e) => (e.id === email.id ? { ...e, ...patch } : e)),
         );
+      } catch {
+        /* AI unreachable / superseded → leave the mail unclassified */
       } finally {
         if (token === classifyToken.current) setClassifying(false);
       }
@@ -1904,8 +1961,13 @@ export function MailApp({
     //    VANISH if we replaced. Union keeps every message we already have while
     //    the live copy refreshes state/read where they overlap. (実害: 受信箱に
     //    残っている重要メールが会話ビューから消える。)
+    if (token !== threadToken.current) return; // another mail was opened
     try {
-      const res = await fetch(`/api/threads/${key}`);
+      const res = await fetchWithTimeout(
+        `/api/threads/${key}`,
+        { signal: takeOver(threadSlot) },
+        OPEN_FETCH_TIMEOUT_MS,
+      );
       const data = await res.json();
       if (token === threadToken.current && data.messages)
         setThread(mergeThreadMessages(cacheMsgs, data.messages as Email[]));
@@ -1967,13 +2029,16 @@ export function MailApp({
       );
       // サーバにも反映（開いた1通は下の GET が既読化するので、同スレッドの残りだけ
       // PATCH。best-effort＝失敗しても一覧の楽観更新は維持）。
-      for (const rid of alsoRead) {
-        fetch(`/api/emails/${encodeURIComponent(rid)}`, {
-          method: "PATCH",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ read: true }),
-        }).catch(() => {});
-      }
+      // 1本ずつ送る: 未読の多い会話で一斉に送ると接続枠を使い切り、本文も待たされる。
+      void (async () => {
+        for (const rid of alsoRead) {
+          await fetch(`/api/emails/${encodeURIComponent(rid)}`, {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ read: true }),
+          }).catch(() => {});
+        }
+      })();
 
       const token = ++selectToken.current;
       const enc = encodeURIComponent(id);
@@ -2004,12 +2069,14 @@ export function MailApp({
         // paint + attachment terminal state) instead of turning forever.
         data = await fetchWithTimeout(
           `/api/emails/${enc}`,
-          {},
+          // Superseded already → still send it (it marks the mail read), but
+          // without taking the slot from the mail that is open now.
+          token === selectToken.current ? { signal: takeOver(openSlot) } : {},
           OPEN_FETCH_TIMEOUT_MS,
         ).then((r) => r.json());
       } catch {
         /* offline / network error / timeout → keep whatever the cache painted */
-        reportNet(false, "open"); // 右上の接続ピルへ
+        if (token === selectToken.current) reportNet(false, "open"); // 右上の接続ピルへ
       }
       if (token !== selectToken.current) return; // superseded by another open
 
