@@ -6,10 +6,12 @@ import {
   COMPOSE_SYSTEM,
   composeContext,
   signatureNameHint,
+  selfProfileBlock,
   writingNoteBlock,
 } from "@/lib/ai/prompts";
 import {
   getReplySignature,
+  getSelfProfile,
   getWritingNote,
   getTeamRulesSettings,
 } from "@/lib/store";
@@ -74,10 +76,11 @@ export async function POST(req: Request) {
     const masker = new PiiMasker();
     const nerOn = cfg.piiMask && cfg.nerMask;
     const signature = await getReplySignature(account ?? "");
+    const selfProfile = await getSelfProfile();
     const names = (toNames ?? []).map((n) => n.trim()).filter(Boolean);
 
     if (nerOn) {
-      await masker.learnEntities([brief, ...names]);
+      await masker.learnEntities([brief, ...names, selfProfile]);
     }
     const pBrief = cfg.piiMask ? masker.mask(brief) : brief;
     const pNames = names.map((n) => (nerOn ? masker.maskName(n) ?? n : n));
@@ -93,6 +96,7 @@ export async function POST(req: Request) {
       pSigHint
         ? `名乗り（挨拶の後に1行だけ）は「${pSigHint}」を使ってください。末尾の署名ブロック（会社名・部署・住所・電話番号・メールアドレス・氏名の列挙）は自分で書かない（アプリが自動で付けます）。本文は結びの挨拶で終える。`
         : "末尾の署名ブロックは書かないでください（アプリが付けます）。本文は結びの挨拶で終える。名乗りを入れる場合は氏名のみにし、会社名・連絡先は創作しないでください。",
+      selfProfileBlock(cfg.piiMask ? masker.mask(selfProfile) : selfProfile),
       writingNoteBlock(writingNote, teamRules),
     ]
       .filter(Boolean)

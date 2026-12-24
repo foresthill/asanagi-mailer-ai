@@ -2,8 +2,13 @@ import { NextResponse } from "next/server";
 import { generateObject } from "ai";
 import { z } from "zod";
 import { loadActiveAIConfig, resolveModel } from "@/lib/ai/model";
-import { REFINE_SYSTEM, emailContext, writingNoteBlock } from "@/lib/ai/prompts";
-import { getWritingNote, getTeamRulesSettings } from "@/lib/store";
+import {
+  REFINE_SYSTEM,
+  emailContext,
+  selfProfileBlock,
+  writingNoteBlock,
+} from "@/lib/ai/prompts";
+import { getSelfProfile, getWritingNote, getTeamRulesSettings } from "@/lib/store";
 import { readTeamRules } from "@/lib/integrations/team-rules";
 import { logAiUsage } from "@/lib/db";
 import { PiiMasker, auditOutgoing } from "@/lib/ai/pii";
@@ -52,6 +57,7 @@ export async function POST(req: Request) {
     // 構造化PIIをローカルでトークン化（下書き・元メール・選択範囲すべて
     // 同じトークン表を共有）。出力は端末側で原文に復元する。
     const masker = new PiiMasker();
+    const selfProfile = await getSelfProfile();
     if (cfg.piiMask && cfg.nerMask) {
       await masker.learnEntities([
         draft,
@@ -61,6 +67,7 @@ export async function POST(req: Request) {
         email?.from.name,
         ...(email?.to?.map((t) => t.name) ?? []),
         ...recentChat.map((m) => m.content),
+        selfProfile,
       ]);
     }
     const maskedDraft = cfg.piiMask ? masker.mask(draft) : draft;
@@ -84,6 +91,7 @@ export async function POST(req: Request) {
     const prompt = [
       "以下のメール下書きを、指示に従って修正してください。",
       scope,
+      selfProfileBlock(cfg.piiMask ? masker.mask(selfProfile) : selfProfile),
       writingNoteBlock(writingNote, teamRules),
       ...(maskedChat.length
         ? [

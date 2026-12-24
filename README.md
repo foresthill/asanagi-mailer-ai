@@ -117,6 +117,7 @@ npm run lint     # ESLint
 - [06 — PIIマスキング／ローカルNER](docs/06-pii-masking.md)
 - [07 — 外部ツール連携（OpenProject / devlog / Nextcloud / Google カレンダー）](docs/07-integrations.md)
 - [13 — 日付注釈（旧暦・六曜・月齢）と拡張点](docs/13-date-annotations.md)
+- [14 — 返信コンテクスト（私について・ThreadContext）](docs/14-thread-context.md)
 
 ## ロードマップ
 
