@@ -30,6 +30,7 @@ import {
 } from "@/lib/notify-prefs";
 import { AccountsSection } from "./AccountsSection";
 import { ReplySignatureSection } from "./ReplySignatureSection";
+import { SelfProfileSection } from "./SelfProfileSection";
 import { WritingNoteSection } from "./WritingNoteSection";
 import { WritingSamplesSection } from "./WritingSamplesSection";
 import { OpenProjectSection } from "./OpenProjectSection";
@@ -1063,6 +1064,8 @@ export function ConnectionsSettings({
             <DateDisplaySection />
 
             <AiUsageSection />
+
+            <SelfProfileSection />
 
             <ReplySignatureSection />
 

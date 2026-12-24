@@ -291,6 +291,23 @@ export function profileBlock(profile: string): string {
 }
 
 /**
+ * Inject who the user IS (書き手プロフィール「私について」): role, duties,
+ * relationships. Background knowledge only — it decides whose standpoint the
+ * text takes, and must not be recited in the mail as a self-introduction.
+ * Callers mask it with the same PiiMasker as the rest of the prompt.
+ */
+export function selfProfileBlock(profile: string): string {
+  const p = profile.trim();
+  if (!p) return "";
+  return [
+    "",
+    "## あなた（ユーザー本人）の背景",
+    p,
+    "この背景は、立場・担当範囲・相手との関係を判断するための前提です。本文に自己紹介として書き写さないでください。ここに書かれた会社・役割はユーザー本人のもので、相手のものと取り違えないでください。",
+  ].join("\n");
+}
+
+/**
  * Inject the user's writing-style rules (文章作成メモ) into a reply/refine
  * prompt. User-authored文体ルール (e.g. "絵文字は使わない") — sent as-is (not
  * PII masked, like profileBlock) and must override generic phrasing habits.

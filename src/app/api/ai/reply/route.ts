@@ -7,11 +7,13 @@ import {
   emailContext,
   historyContext,
   replyPerspective,
+  selfProfileBlock,
   signatureNameHint,
   writingNoteBlock,
 } from "@/lib/ai/prompts";
 import {
   getReplySignature,
+  getSelfProfile,
   getEmailSettings,
   getWritingNote,
   getTeamRulesSettings,
@@ -76,6 +78,7 @@ export async function POST(req: Request) {
     // 返信の視点（誰が誰に返信するか）を固定する。返信対象が自分の過去メール
     // でも「自分に返信」しないようにし、名乗りはアカウント本人＋任意の署名。
     const signature = await getReplySignature(email.account);
+    const selfProfile = await getSelfProfile();
     const settings = await getEmailSettings();
     const selfAddr = (
       email.account === "gmail" ? settings.gmail?.address : settings.imap?.user
@@ -104,6 +107,7 @@ export async function POST(req: Request) {
         ...(email.to?.map((t) => t.name) ?? []),
         ...(email.cc?.map((t) => t.name) ?? []),
         ...(history?.flatMap((h) => [h.subject, h.body]) ?? []),
+        selfProfile,
       ]);
     }
     const pSelfName = nerOn ? masker.maskName(selfName) : selfName;
@@ -150,6 +154,7 @@ export async function POST(req: Request) {
         signature: pSigHint,
         others: pOthers,
       }),
+      selfProfileBlock(cfg.piiMask ? masker.mask(selfProfile) : selfProfile),
       writingNoteBlock(writingNote, teamRules),
       guidance ? `補足の指示: ${guidance}` : "",
       // Conversation so far — agreed dates, open questions, tone.

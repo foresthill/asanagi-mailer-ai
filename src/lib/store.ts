@@ -459,6 +459,23 @@ export async function saveWritingNote(text: string): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
+// 書き手プロフィール（私について） — 役割・担当・相手との関係など「自分は誰か」。
+// 署名（名乗りの1行）や文章作成メモ（文体）とは別枠で、返信・新規作成・添削・
+// 案件抽出のプロンプトに背景知識として注入する。ユーザー自筆のみ（AIは書き換えない）。
+// 設計: docs/14-thread-context.md。
+// ---------------------------------------------------------------------------
+const SELF_PROFILE = "self-profile.json";
+
+export async function getSelfProfile(): Promise<string> {
+  const d = await readJson<{ text: string }>(SELF_PROFILE, { text: "" });
+  return d.text ?? "";
+}
+
+export async function saveSelfProfile(text: string): Promise<void> {
+  await writeJson(SELF_PROFILE, { text: text.slice(0, 2000) });
+}
+
+// ---------------------------------------------------------------------------
 // 返信文体の教師データ（個人的無意識）— AIの下書きと、ユーザーが実際に送った
 // 自筆部分のペア。差分がそのまま「このユーザーはAIのどこを直すか」の教師信号。
 // 判定学習(signals)と同じく pull 型: ここでは素材を貯めるだけで、LLMに勝手に

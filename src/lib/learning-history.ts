@@ -28,6 +28,7 @@ const TRACKED = [
   "notes.json",
   "sweep-actions.json", // 朝の一凪で学習した処分（archive/trash）
   "writing-note.json", // 返信・添削の文体ルール（AIへのメモ）
+  "self-profile.json", // 書き手プロフィール（私について）
 ];
 const TRACKED_SET = new Set(TRACKED);
 

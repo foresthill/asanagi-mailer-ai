@@ -5,6 +5,7 @@ import { loadActiveAIConfig, resolveModel } from "@/lib/ai/model";
 import {
   PROJECTS_SYSTEM,
   projectsContext,
+  selfProfileBlock,
   langDirective,
 } from "@/lib/ai/prompts";
 import { PiiMasker, auditOutgoing } from "@/lib/ai/pii";
@@ -18,6 +19,7 @@ import {
   addExcludedProject,
   isProjectExcluded,
   getProjectsSettings,
+  getSelfProfile,
 } from "@/lib/store";
 import type { Email, Project, ProjectHub } from "@/lib/types";
 
@@ -190,10 +192,18 @@ export async function POST(req: Request) {
     // 除外学習: プロンプトにも「出さない」ヒントを入れつつ（節約）、生成後にも
     // post-filter で確実に弾く（LLMが指示を無視しても漏れないように）。
     const excluded = await listExcludedProjects();
-    const prompt = projectsContext(
-      rows,
-      excluded.map((e) => e.label),
-    );
+    // 自分が誰かを先に渡す。無いと自社を「相手先」に数えたり、次アクションの
+    // 主語（自分がやるのか相手待ちか）を取り違えたりする。
+    const selfProfile = await getSelfProfile();
+    const prompt = [
+      selfProfileBlock(cfg.piiMask ? masker.mask(selfProfile) : selfProfile),
+      projectsContext(
+        rows,
+        excluded.map((e) => e.label),
+      ),
+    ]
+      .filter(Boolean)
+      .join("\n\n");
 
     const system = PROJECTS_SYSTEM + langDirective(locale);
     const { object, usage } = await generateObject({
