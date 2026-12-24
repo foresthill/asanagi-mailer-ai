@@ -49,8 +49,11 @@ function baseName(pathOrName: string): string {
 }
 
 /** Always-non-empty error text. An empty message would surface as a blank
- *  native alert ("Asanagi" with no body) on the desktop WKWebView — avoid it. */
+ *  native alert ("Asanagi" with no body) on the desktop WKWebView — avoid it.
+ *  Tauri rejects with a plain string (not an Error), so keep that reason too:
+ *  dropping it is what hid the missing-permission bug behind a generic text. */
 function errMsg(e: unknown, fallback: string): string {
+  if (typeof e === "string" && e.trim()) return `${fallback}\n${e.trim()}`;
   const m = e instanceof Error ? e.message.trim() : "";
   return m || fallback;
 }
@@ -208,7 +211,8 @@ export function AttachmentList({
     if (saved !== null) {
       try {
         await notifySaved(saved);
-      } catch {
+      } catch (e) {
+        console.warn("[attachment] post-save notice failed:", e);
         toast(`「${baseName(saved)}」を保存しました`);
       }
     }
@@ -284,7 +288,8 @@ export function AttachmentList({
       if (saved !== null) {
         try {
           await notifySaved(saved);
-        } catch {
+        } catch (e) {
+          console.warn("[attachment] post-save notice failed:", e);
           toast(`「${baseName(saved)}」を保存しました`);
         }
       }

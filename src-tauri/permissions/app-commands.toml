@@ -6,6 +6,9 @@
 # Without this, invoke("save_file_dialog" | "open_external" | ...) is denied by
 # the runtime authority before the Rust command body runs — the save dialog never
 # opens and the reply surfaces as "ダウンロードに失敗しました".
+# → When you add a #[tauri::command] that the web UI invokes, add it HERE too:
+#   notify_saved_with_open was missed in v0.5.86, so every successful save was
+#   followed by a rejected invoke and reported as a failure.
 # Referenced (without a plugin prefix, since these are the app's own) from
 # capabilities/remote.json. Docs: https://v2.tauri.app/security/permissions/
 [[permission]]
@@ -14,6 +17,7 @@ description = "朝凪本体画面(リモートオリジン配信)から、アプ
 commands.allow = [
     "save_file_dialog",
     "save_file_to_dir",
+    "notify_saved_with_open",
     "pick_folder",
     "open_external",
     "rebuild_menu",
