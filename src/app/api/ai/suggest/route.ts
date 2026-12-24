@@ -4,10 +4,13 @@ import { z } from "zod";
 import { loadActiveAIConfig, resolveModel } from "@/lib/ai/model";
 import {
   REFINE_SYSTEM,
+  PREPARED_BODY_CAP,
   emailContext,
+  historyContext,
   selfProfileBlock,
   writingNoteBlock,
 } from "@/lib/ai/prompts";
+import { prepareHistory, prepareTarget } from "@/lib/ai/thread-input";
 import { getSelfProfile, getWritingNote, getTeamRulesSettings } from "@/lib/store";
 import { readTeamRules } from "@/lib/integrations/team-rules";
 import { logAiUsage } from "@/lib/db";
@@ -19,6 +22,8 @@ export const maxDuration = 30;
 interface Body {
   /** Original email for context — absent for new mail / forwards. */
   email?: Email;
+  /** Conversation so far (oldest first), same as the reply route. */
+  history?: Email[];
   draft: string;
   instruction: string;
   /** When present, only this span of the draft may change. */
@@ -31,7 +36,18 @@ interface Body {
 }
 
 export async function POST(req: Request) {
-  const { email, draft, instruction, selection, subject, chat } = (await req.json()) as Body;
+  const {
+    email: rawEmail,
+    history: rawHistory,
+    draft,
+    instruction,
+    selection,
+    subject,
+    chat,
+  } = (await req.json()) as Body;
+  // 添削は下書きが主役なので、流れは返信生成より短めに渡す（docs/14 段階0）。
+  const history = prepareHistory(rawHistory, rawEmail?.id, 3000, 6);
+  const email = rawEmail && prepareTarget(rawEmail, history.length > 0);
   // 直前の会話は上限を設けて渡す（長い相談履歴でトークンを食い潰さない）。
   const recentChat = (chat ?? []).slice(-8);
   const cfg = await loadActiveAIConfig();
@@ -67,11 +83,13 @@ export async function POST(req: Request) {
         email?.from.name,
         ...(email?.to?.map((t) => t.name) ?? []),
         ...recentChat.map((m) => m.content),
+        ...history.flatMap((h) => [h.subject, h.body]),
         selfProfile,
       ]);
     }
     const maskedDraft = cfg.piiMask ? masker.mask(draft) : draft;
     const maskedEmail = cfg.piiMask && email ? masker.maskEmail(email) : email;
+    const maskedHistory = cfg.piiMask ? history.map((m) => masker.maskEmail(m)) : history;
     const maskedSel = cfg.piiMask && selection?.text ? masker.mask(selection.text) : selection?.text;
     const maskedChat = recentChat.map((m) => ({
       role: m.role,
@@ -107,8 +125,15 @@ export async function POST(req: Request) {
       ...(needSubject
         ? ["", "件名が未入力です。subject にこの下書きに合う簡潔な件名も提案してください。"]
         : []),
+      ...(maskedHistory.length
+        ? ["", "--- これまでのやりとり（古い順・文脈） ---", historyContext(maskedHistory)]
+        : []),
       ...(maskedEmail
-        ? ["", "--- 返信対象の元メール（文脈） ---", emailContext(maskedEmail)]
+        ? [
+            "",
+            "--- 返信対象の元メール（文脈） ---",
+            emailContext(maskedEmail, PREPARED_BODY_CAP),
+          ]
         : []),
       "",
       "--- 現在の下書き（全文） ---",

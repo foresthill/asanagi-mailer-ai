@@ -31,13 +31,15 @@ export function langDirective(locale?: string): string {
 // ＝あの「数秒の無」）が延びる。返信に必要な要旨は冒頭に集まるので上限で切る（履歴と
 // 同方針）。通常の実メールは数百〜2千字程度なので大半は無変化で、肥大ケースだけ速くなる。
 const EMAIL_BODY_CAP = 2500;
+/** For bodies already sized by prepareTarget() — a backstop, not a budget. */
+export const PREPARED_BODY_CAP = 8000;
 
 /** Render an email into a compact context block for the model. */
-export function emailContext(email: Email): string {
+export function emailContext(email: Email, cap = EMAIL_BODY_CAP): string {
   const body = email.body.trim();
   const capped =
-    body.length > EMAIL_BODY_CAP
-      ? `${body.slice(0, EMAIL_BODY_CAP)}\n…（長いため以下省略）`
+    body.length > cap
+      ? `${body.slice(0, cap)}\n…（長いため以下省略）`
       : body;
   return [
     `From: ${formatAddr(email.from)}`,
@@ -50,23 +52,14 @@ export function emailContext(email: Email): string {
 }
 
 /**
- * Conversation history block for reply drafting: recent messages oldest
- * first, bodies truncated so a long thread can't blow up the prompt.
+ * Conversation history block for reply drafting, oldest first. Expects the
+ * output of prepareHistory() (quotes dropped, length already budgeted).
  */
-export function historyContext(
-  history: Email[],
-  excludeId?: string,
-  max = 6,
-): string {
-  const items = history.filter((m) => m.id !== excludeId).slice(-max);
-  if (!items.length) return "";
-  return items
+export function historyContext(history: Email[]): string {
+  return history
     .map((m) => {
       const who = m.state === "sent" ? "自分" : formatAddr(m.from);
-      const body = m.body.trim().replace(/\n{3,}/g, "\n\n");
-      const clipped =
-        body.length > 500 ? `${body.slice(0, 500)}…（以下略）` : body;
-      return [`▼ ${who}（${m.date}）`, clipped].join("\n");
+      return [`▼ ${who}（${m.date}）`, m.body.trim()].join("\n");
     })
     .join("\n\n");
 }
