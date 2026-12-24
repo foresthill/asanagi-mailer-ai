@@ -48,6 +48,21 @@ function baseName(pathOrName: string): string {
   return i >= 0 ? pathOrName.slice(i + 1) : pathOrName;
 }
 
+/** Always-non-empty error text. An empty message would surface as a blank
+ *  native alert ("Asanagi" with no body) on the desktop WKWebView — avoid it. */
+function errMsg(e: unknown, fallback: string): string {
+  const m = e instanceof Error ? e.message.trim() : "";
+  return m || fallback;
+}
+
+/** Whether tapping this chip should open the in-app preview (vs download直行).
+ *  Desktop WKWebView can't render a PDF blob inline, so a PDF there is
+ *  download-only — a tap saves it straight away instead of a dead placeholder. */
+function canPreviewInline(att: Attachment): boolean {
+  if (att.mimeType === "application/pdf" && isDesktopApp()) return false;
+  return isPreviewable(att);
+}
+
 /** Make a filename unique within a set (for the zip): `name.ext` → `name (2).ext`. */
 function uniqueName(name: string, used: Map<string, number>): string {
   const base = name || "attachment";
@@ -102,11 +117,21 @@ export function AttachmentList({
     cancelRef.current = true;
   }
 
-  /** Fetch one attachment's bytes on demand (never cached locally). */
+  /** Fetch one attachment's bytes on demand (never cached locally). Always throws
+   *  a non-empty, human-readable message (empty → blank native alert on desktop). */
   async function fetchBlob(att: Attachment): Promise<Blob> {
     const url = `/api/emails/${encodeURIComponent(emailId)}/attachment/${encodeURIComponent(att.id)}`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(await res.text().catch(() => "ダウンロードに失敗しました"));
+    let res: Response;
+    try {
+      res = await fetch(url);
+    } catch {
+      // Network error (offline / flaky connection): fetch rejects with no useful body.
+      throw new Error("ネットワークに接続できませんでした。電波の良い場所で再度お試しください。");
+    }
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(body.trim() || `添付を取得できませんでした（${res.status}）`);
+    }
     return res.blob();
   }
 
@@ -167,13 +192,25 @@ export function AttachmentList({
 
   async function download(att: Attachment) {
     setBusy(att.id);
+    let saved: string | null = null;
     try {
-      const saved = await saveOne(att);
-      if (saved !== null) await notifySaved(saved);
+      saved = await saveOne(att);
     } catch (e) {
-      alert(e instanceof Error ? e.message : "ダウンロードに失敗しました");
-    } finally {
+      // Only the save itself failing is a real download failure.
+      alert(errMsg(e, "ダウンロードに失敗しました"));
       setBusy(null);
+      return;
+    }
+    setBusy(null);
+    // Save succeeded (or was cancelled → null). The post-save notice/「開く」is
+    // best-effort: if it throws, the file is ALREADY saved, so fall back to a
+    // success toast — never report a download failure (#572 false-negative fix).
+    if (saved !== null) {
+      try {
+        await notifySaved(saved);
+      } catch {
+        toast(`「${baseName(saved)}」を保存しました`);
+      }
     }
   }
 
@@ -243,10 +280,17 @@ export function AttachmentList({
       // Default the zip name to the mail subject (editable in the Save dialog).
       const saved = await saveBlob(zipBlob, `${zipBaseName(subject)}.zip`);
       // Single resulting file → same real-name/「開く」treatment as one attachment.
-      if (saved !== null) await notifySaved(saved);
+      // The post-save notice is best-effort (never fail a completed save over it).
+      if (saved !== null) {
+        try {
+          await notifySaved(saved);
+        } catch {
+          toast(`「${baseName(saved)}」を保存しました`);
+        }
+      }
       if (failed.length) alert(`一部の添付を取得できませんでした:\n${failed.join("\n")}`);
     } catch (e) {
-      alert(e instanceof Error ? e.message : "zipの作成に失敗しました");
+      alert(errMsg(e, "zipの作成に失敗しました"));
     } finally {
       setBulk(null);
       setBusy(null);
@@ -328,7 +372,7 @@ export function AttachmentList({
       </div>
       <div className="flex flex-wrap gap-2">
         {attachments.map((att) => {
-          const canPreview = isPreviewable(att);
+          const canPreview = canPreviewInline(att);
           return (
             <div
               key={att.id}
