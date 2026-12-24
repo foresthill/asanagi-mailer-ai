@@ -1,3 +1,5 @@
+mod sidecar;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -313,9 +315,9 @@ fn start_server(handle: &tauri::AppHandle) {
     // pop up (the app itself is a GUI subsystem with no console to inherit).
     hide_console(&mut cmd);
 
-    match cmd.spawn() {
-        Ok(_) => log::info!(
-            "spawned standalone server: {} {}",
+    match handle.state::<sidecar::Sidecar>().spawn(&mut cmd) {
+        Ok(pid) => log::info!(
+            "spawned standalone server (pid {pid}): {} {}",
             node_bin.display(),
             server_js.display()
         ),
@@ -517,6 +519,8 @@ fn prompt_restart(handle: tauri::AppHandle, newv: String) {
         .show(move |restart| {
             if restart {
                 log::info!("manual update: restarting to apply");
+                // On the main thread restart() skips RunEvent::Exit, so stop here.
+                h.state::<sidecar::Sidecar>().stop();
                 h.restart();
             } else {
                 log::info!("manual update: apply deferred to next launch");
@@ -1219,6 +1223,7 @@ pub fn run() {
             rebuild_menu
         ])
         .manage(MailtoQueue::default())
+        .manage(sidecar::Sidecar::default())
         .setup(|app| {
             // Native Help menu (log access) — available in both dev and release.
             install_menu(app);
@@ -1249,6 +1254,11 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while running tauri application")
+        .run(|handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                handle.state::<sidecar::Sidecar>().stop();
+            }
+        });
 }

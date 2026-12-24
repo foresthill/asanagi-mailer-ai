@@ -84,3 +84,7 @@ jobs:
           [ "${api}" = "200" ] || { echo "::error::/api/ai/status returned HTTP ${api}"; exit 1; }
 
           echo "✓ standalone server boots and serves (200)"
+
+      # 親アプリが落ちたらサーバも終わること（残留すると約150MBずつ溜まり、ポートも塞ぐ）。
+      - name: Server exits with its parent
+        run: node scripts/check-sidecar-exit.mjs

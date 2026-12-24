@@ -15,5 +15,10 @@ export async function register() {
     } catch {
       /* 失敗しても致命的ではない（従来どおりの解決順にフォールバック） */
     }
+    // デスクトップ版だけ: 親アプリが終わったらこのサーバも終わる。
+    if (process.env.ASANAGI_EXIT_WITH_PARENT === "1") {
+      const { exitWithParent } = await import("@/lib/exit-with-parent");
+      exitWithParent();
+    }
   }
 }
