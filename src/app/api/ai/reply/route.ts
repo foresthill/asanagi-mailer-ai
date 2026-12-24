@@ -4,6 +4,7 @@ import { z } from "zod";
 import { loadActiveAIConfig, resolveModel } from "@/lib/ai/model";
 import {
   REPLY_SYSTEM,
+  PREPARED_BODY_CAP,
   emailContext,
   historyContext,
   replyPerspective,
@@ -11,6 +12,7 @@ import {
   signatureNameHint,
   writingNoteBlock,
 } from "@/lib/ai/prompts";
+import { prepareHistory, prepareTarget } from "@/lib/ai/thread-input";
 import {
   getReplySignature,
   getSelfProfile,
@@ -53,7 +55,10 @@ function ndjsonOnce(obj: DraftSnapshot): Response {
 }
 
 export async function POST(req: Request) {
-  const { email, guidance, history } = (await req.json()) as DraftRequest;
+  const { email: rawEmail, guidance, history: rawHistory } = (await req.json()) as DraftRequest;
+  // 引用を落としてから長さを配分する（docs/14 段階0）。マスクより前に行う。
+  const history = prepareHistory(rawHistory, rawEmail.id);
+  const email = prepareTarget(rawEmail, history.length > 0);
   const cfg = await loadActiveAIConfig();
 
   // Graceful fallback so the app works before any API key is configured.
@@ -106,7 +111,7 @@ export async function POST(req: Request) {
         email.from.name,
         ...(email.to?.map((t) => t.name) ?? []),
         ...(email.cc?.map((t) => t.name) ?? []),
-        ...(history?.flatMap((h) => [h.subject, h.body]) ?? []),
+        ...history.flatMap((h) => [h.subject, h.body]),
         selfProfile,
       ]);
     }
@@ -134,7 +139,7 @@ export async function POST(req: Request) {
       });
 
     const target = cfg.piiMask ? masker.maskEmail(email) : email;
-    const maskedHistory = cfg.piiMask ? history?.map((m) => masker.maskEmail(m)) : history;
+    const maskedHistory = cfg.piiMask ? history.map((m) => masker.maskEmail(m)) : history;
     // 署名ブロックは AI に書かせず、コードで末尾に付与する（下の finalBody）。AI へは
     // 名乗り用の見出し（会社名＋氏名など、連絡先行は除く）だけをマスクして渡す。
     // こうすると電話/メール等の連絡先が AI に渡らず、弱いモデルが他人の署名を写す
@@ -158,12 +163,12 @@ export async function POST(req: Request) {
       writingNoteBlock(writingNote, teamRules),
       guidance ? `補足の指示: ${guidance}` : "",
       // Conversation so far — agreed dates, open questions, tone.
-      ...(maskedHistory?.length
-        ? ["", "--- これまでのやりとり（古い順・抜粋） ---", historyContext(maskedHistory, email.id)]
+      ...(maskedHistory.length
+        ? ["", "--- これまでのやりとり（古い順・抜粋） ---", historyContext(maskedHistory)]
         : []),
       "",
       mode === "followup" ? "--- あなたが送信した元メール ---" : "--- 返信対象の受信メール ---",
-      emailContext(target),
+      emailContext(target, PREPARED_BODY_CAP),
     ]
       .filter(Boolean)
       .join("\n");

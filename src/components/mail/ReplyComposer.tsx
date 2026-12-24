@@ -794,7 +794,13 @@ export function ReplyComposer({
         method: "POST",
         headers: { "content-type": "application/json" },
         signal: ctrl.signal,
-        body: JSON.stringify({ email: init.source, draft: current, instruction, subject }),
+        body: JSON.stringify({
+          email: init.source,
+          history: init.history,
+          draft: current,
+          instruction,
+          subject,
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error ?? t("composer.toast.suggestFailed"));
@@ -859,6 +865,7 @@ export function ReplyComposer({
         signal: ctrl.signal,
         body: JSON.stringify({
           email: init.source, // optional context (absent for new/forward)
+          history: init.history,
           draft: head,
           instruction,
           selection: sel ? { start: 0, end: 0, text: sel } : undefined,
