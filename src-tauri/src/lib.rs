@@ -1,3 +1,4 @@
+mod external_links;
 mod sidecar;
 
 use std::path::{Path, PathBuf};
@@ -1193,13 +1194,19 @@ fn open_external(url: String) -> Result<(), String> {
     let prog = "/usr/bin/open";
     #[cfg(target_os = "windows")]
     let prog = "explorer";
+    // Log the host only: mail links often carry sign-in or reset tokens.
+    let host = u
+        .parse::<tauri::Url>()
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_owned))
+        .unwrap_or_default();
     match std::process::Command::new(prog).arg(u).spawn() {
         Ok(_) => {
-            log::info!("open_external: launched {prog} for {u}");
+            log::info!("open_external: launched {prog} for {host}");
             Ok(())
         }
         Err(e) => {
-            log::error!("open_external failed: {prog} {u}: {e}");
+            log::error!("open_external failed: {prog} {host}: {e}");
             Err(e.to_string())
         }
     }
@@ -1213,6 +1220,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(log_plugin())
+        .plugin(external_links::init())
         .invoke_handler(tauri::generate_handler![
             save_file_dialog,
             save_file_to_dir,

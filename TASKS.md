@@ -44,6 +44,9 @@
   - 原因3（計測済み・Chromium）: 返事のない通信が6本たまると、キャッシュ読み出しが 17ms → 12秒待っても返らない。追い越した取得を中断し、会話の既読送信は1本ずつに。
   - 未検証: 配布アプリ（WKWebView）での体感。
 
+- [x] **HTMLメールのリンクを押すと本文が真っ白になる（mac）** — v0.5.90。WebKit は `allow-scripts` の無い sandbox iframe 内のイベントリスナーを、親が付けたものも含めて発火しない → `HtmlMailView` の傍受が mac では一度も効いておらず、iframe 自身がリンク先へ遷移していた（WKWebView で再現・4通り比較）。Rust 側 `src-tauri/src/external_links.rs` で外部への移動を止めて OS のブラウザで開く。Gmail 接続（画面ごと Google へ移動）だけは戻ってくるまで許可。
+  - 未検証: 配布アプリでの実メール、実際の Gmail 接続（代わりの外部サイトとの往復は確認済み）、Linux。
+
 - [x] **更新確認エラーの原因別出し分け** — 実装済 / PR #570。`TargetNotFound`（該当 OS 向け配布欠落）と本当のオフライン（`Reqwest`/`Network`）を区別。以前は全失敗を一律「オフラインの可能性」と表示していた。
 - [x] **全OSのファイルが揃うまで、新しい版を「Latest」公開しない** — v0.5.85 / 87 / 88 / 89 で macOS のビルド機が割り当てられず、Windows/Linux だけの状態で公開 → mac の更新確認が「配布が見つかりません」になっていた。`desktop.yml` を「下書き作成 → 各OSが載せる → 揃ったか確認して公開」に変更（確認は `scripts/check-release-complete.mjs`）。欠けたOSは「Re-run failed jobs」だけで公開まで進む。
   - 未検証: タグからの実際の公開（次のリリースで初めて通る）。
