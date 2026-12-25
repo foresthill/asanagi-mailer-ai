@@ -52,7 +52,8 @@ export function shouldBecomeLatest(tag, currentLatestTag) {
 }
 
 function gh(path, ...args) {
-  return execFileSync("gh", ["api", path, ...args], { encoding: "utf8" });
+  // Release JSON lists every asset; the default 1 MB buffer fails with ENOBUFS.
+  return execFileSync("gh", ["api", path, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
 }
 
 function main() {
