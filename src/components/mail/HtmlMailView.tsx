@@ -224,13 +224,12 @@ export function HtmlMailView({
     // 出る」を優先）。一致語は asanagi-hl のハイライトで示すだけに留める。
   };
 
-  // Open external links from the mail body in the OS browser. The body is a
-  // sandboxed iframe WITHOUT allow-scripts (email JS never runs) and WITHOUT
-  // allow-popups; there is no `<base target="_blank">`. `allow-same-origin` lets
-  // the parent listen for clicks on the iframe document (see handleLoad, capture
-  // phase) and route http(s) links through the `open_external` Tauri command on
-  // desktop, or window.open in a plain browser. We always preventDefault first so
-  // the sandboxed frame never tries to navigate itself to the link.
+  // Open external links from the mail body in the OS browser. This listener only
+  // works in Chromium (Windows desktop, Chrome): WebKit never fires listeners in a
+  // sandboxed frame without `allow-scripts`, even ones the parent attached. On
+  // macOS the click becomes a navigation of this frame, which the desktop app
+  // cancels and opens in the browser (src-tauri/src/external_links.rs).
+  // We always preventDefault first so the frame never navigates itself.
   const onBodyLinkClick = (e: Event) => {
     if (e.defaultPrevented) return;
     const target = e.target as HTMLElement | null;
@@ -280,11 +279,8 @@ export function HtmlMailView({
       console.warn("[asanagi] mail iframe contentDocument unavailable");
       return;
     }
-    // キャプチャ段階で登録する。バブル段階だと、WKWebView がアンカーの既定動作
-    // （target=_blank の新規ウィンドウ要求＝デスクトップでは無反応）を先に処理して
-    // しまい、本文中リンクのクリックがここまで届かず「HTML表示だとリンクが開かない」
-    // になっていた。キャプチャはアンカーの既定動作より前に走るので、ここで必ず
-    // preventDefault してから open_external / window.open にルートできる。
+    // キャプチャ段階で登録し、アンカーの既定動作より前に preventDefault する。
+    // WebKit（mac）では発火しない（onBodyLinkClick のコメント参照）。
     doc.addEventListener("click", onBodyLinkClick, true);
   };
 
