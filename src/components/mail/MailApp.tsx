@@ -71,6 +71,7 @@ import {
   threadTodoId,
 } from "@/lib/todo-keys";
 import { getSweepAutoMode, sweepAutoAllowed } from "@/lib/sweep-prefs";
+import { inSweepWindow } from "@/lib/sweep-window";
 import {
   fireNotification,
   getMailNotify,
@@ -1542,6 +1543,9 @@ export function MailApp({
     )
       return;
     if (emails.length < 5) return;
+    // 手元の一覧が先に出るので、最新の取得が終わるまで待つ（今朝届いた分を数え
+    // 損ねたり、古い一覧のまま開いたりしないように）。
+    if (loading || refreshing) return;
     // 自動表示モード（設定: 表示しない / 朝だけ / 常に）。同期読み取りで非ブロッキング。
     // off・時間外なら自動では出さない（手動ボタンからはいつでも開ける）。
     if (!sweepAutoAllowed(getSweepAutoMode())) return;
@@ -1552,17 +1556,25 @@ export function MailApp({
       try {
         const res = await fetch("/api/sweep/reviewed");
         const reviewed = new Set<string>((await res.json()).ids ?? []);
-        // 朝の一凪と同じ時間窓（直近36h）の新着だけを「未さばき」として数える。
-        const recentCutoff = Date.now() - 36 * 3600_000;
+        // 朝の一凪と同じ時間窓の新着だけを「未さばき」として数える。
         const pending = emails.filter(
-          (e) => !reviewed.has(e.id) && +new Date(e.date) >= recentCutoff,
+          (e) => !reviewed.has(e.id) && inSweepWindow(e),
         ).length;
         if (pending >= 5) setShowSweep(true);
       } catch {
         setShowSweep(true); // 取得失敗時は従来どおり開く
       }
     })();
-  }, [emails, view, folder, composerActive, searchResults, showSweep]);
+  }, [
+    emails,
+    view,
+    folder,
+    composerActive,
+    searchResults,
+    showSweep,
+    loading,
+    refreshing,
+  ]);
 
   // On-demand full-history search (#40): cache results come instantly via
   // the debounce below; this widens to the providers' server search.
