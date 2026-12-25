@@ -13,8 +13,45 @@ on:
 permissions:
   contents: write # Release 作成・アップロードに必要
 
+env:
+  RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || format('app-v0.0.0-dev-{0}', github.run_number) }}
+
+# 公開の流れ: prepare が下書き(draft)を1つ作る → build が各OSのファイルを載せる →
+# publish が全OS揃ったことを確かめて公開する。1つでも欠けたら下書きのまま残り、
+# 利用者の自動更新は前の版を見続ける（以前は最初に終わったOSの時点で Latest になり、
+# macOS のビルド機が割り当てられない間、mac の更新確認がエラーになっていた）。
+# 欠けたOSだけ直すには「Re-run failed jobs」。成功すれば publish まで自動で進む。
 jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    outputs:
+      release_id: ${{ steps.release.outputs.id }}
+    steps:
+      - name: Find or create the draft release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_NAME: "Asanagi Desktop ${{ github.ref_type == 'tag' && github.ref_name || 'dev build' }}"
+          RELEASE_BODY: |
+            デスクトップビルド: Linux（AppImage / .deb / .rpm）＋ macOS（.dmg）＋ Windows（.exe/NSIS）。
+            Node ランタイムを同梱済みのため、実行マシンへの Node インストールは不要です。
+            macOS（Apple Silicon）は Developer ID 署名＋Apple 公証済み。通常はダブルクリックで起動できます。
+            Windows は未署名のため「WindowsによってPCが保護されました」→「詳細情報」→「実行」で起動してください。
+            初回は Gmail 再認証と AI キー入力が必要。自動アップデート対応（mac/Windows/AppImage）。
+        run: |
+          set -euo pipefail
+          # 下書きはタグ指定の API では取れないため、一覧から探す。
+          ID=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq "[.[] | select(.tag_name == \"$RELEASE_TAG\") | .id][0] // empty")
+          if [ -z "$ID" ]; then
+            ID=$(gh api -X POST "repos/$GITHUB_REPOSITORY/releases" \
+              -f tag_name="$RELEASE_TAG" -f target_commitish="$GITHUB_SHA" \
+              -f name="$RELEASE_NAME" -f body="$RELEASE_BODY" -F draft=true --jq .id)
+          fi
+          echo "id=$ID" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: prepare
     strategy:
       # 片方の OS が失敗しても、もう片方の成果物は出す。
       fail-fast: false
@@ -134,19 +171,10 @@ jobs:
         with:
           # Windows は WiX(.msi) を避け NSIS(.exe) のみ。Linux/macOS は既定("")。
           args: ${{ matrix.args }}
-          tagName: ${{ github.ref_type == 'tag' && github.ref_name || format('app-v0.0.0-dev-{0}', github.run_number) }}
-          releaseName: "Asanagi Desktop ${{ github.ref_type == 'tag' && github.ref_name || 'dev build' }}"
-          releaseBody: |
-            デスクトップビルド: Linux（AppImage / .deb / .rpm）＋ macOS（.dmg）＋ Windows（.exe/NSIS）。
-            Node ランタイムを同梱済みのため、実行マシンへの Node インストールは不要です。
-            macOS（Apple Silicon）は Developer ID 署名＋Apple 公証済み。通常はダブルクリックで起動できます。
-            Windows は未署名のため「WindowsによってPCが保護されました」→「詳細情報」→「実行」で起動してください。
-            初回は Gmail 再認証と AI キー入力が必要。自動アップデート対応（mac/Windows/AppImage）。
-          releaseDraft: false
-          # 自動アップデートは `releases/latest` を参照する。app-v* をプレリリースに
-          # すると GitHub が別系列(mcp-v*)を Latest 扱いし、更新が見つからなくなるため
-          # 正式リリースにする（最新の app-v* が Latest になり latest.json が解決する）。
-          prerelease: false
+          # prepare が作った下書きに載せる（公開は publish ジョブ）。tagName は
+          # latest.json 内のダウンロード URL を決めるために必要。
+          releaseId: ${{ needs.prepare.outputs.release_id }}
+          tagName: ${{ env.RELEASE_TAG }}
 
       # MCP 拡張(.mcpb)を同じ Release に同梱する。単独の mcp-v* リリースは
       # app-v* の下に埋もれて見つかりづらかったため、最新のデスクトップ Release を
@@ -162,9 +190,32 @@ jobs:
           VER=$(node -p "require('./manifest.json').version")
           npx --yes @anthropic-ai/mcpb pack . "asanagi-mcp-${VER}.mcpb"
 
+      # 下書きの状態を変えずにファイルだけ足したいので、リリース自体は触らない gh を使う。
       - name: Attach MCP bundle to desktop release
         if: matrix.platform == 'ubuntu-22.04' && github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ github.ref_name }}
-          files: mcp/asanagi-mcp-*.mcpb
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$RELEASE_TAG" mcp/asanagi-mcp-*.mcpb --clobber
+
+  publish:
+    needs: [prepare, build]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check that every OS is in the release
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/check-release-complete.mjs "${{ needs.prepare.outputs.release_id }}"
+
+      # 自動アップデートは `releases/latest` を参照する。プレリリースにすると GitHub が
+      # 別系列(mcp-v*)を Latest 扱いするため、正式リリースとして公開する。
+      # 手動実行（dev build）は確認だけで、公開しない。
+      - name: Publish the release
+        if: github.ref_type == 'tag' && steps.check.outputs.draft == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/${{ needs.prepare.outputs.release_id }}" \
+            -F draft=false -F prerelease=false -f make_latest="${{ steps.check.outputs.make_latest }}" --jq .html_url

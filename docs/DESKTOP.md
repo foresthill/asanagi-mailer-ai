@@ -92,6 +92,10 @@ npx tauri build              # OSに応じた .app/.dmg / .AppImage/.deb / .msi 
 3. **配布**: `latest.json` と各OSの署名済みバンドルを配布先へ。`endpoints` は既定で GitHub Releases の
    `https://github.com/foresthill/asanagi-mailer-ai/releases/latest/download/latest.json` を指す。
    GitHub Release にアップロードするだけで配信可能（Thunderbird 的配布に合致）。
+   CI（`.github/workflows/desktop.yml`）は**下書き**のリリースに各OSのファイルを載せ、全OSが揃ったことを
+   `scripts/check-release-complete.mjs` で確かめてから公開する。揃わない間、利用者は前の版のまま（更新エラーにならない）。
+   一部のOSだけ失敗したら Actions の「Re-run failed jobs」で再実行すれば、成功後にそのまま公開まで進む。
+   手動実行（Run workflow）は下書きを作って確認するところまでで、公開しない。不要になった下書きは手で消す。
 
 4. **アプリ側の更新確認**（JS・起動時サイレント or 手動ボタン）:
    ```ts
