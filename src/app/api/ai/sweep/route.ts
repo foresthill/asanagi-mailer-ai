@@ -18,7 +18,7 @@ import {
 } from "@/lib/store";
 import { heuristicImportance } from "@/lib/importance";
 import { isJevEnabled, jevSweep } from "@/lib/ai/jev";
-import type { Email } from "@/lib/types";
+import { inSweepWindow, type SweepCandidate } from "@/lib/sweep-window";
 
 export const maxDuration = 60;
 
@@ -56,7 +56,7 @@ const schema = z.object({
  */
 /** Free keyword fallback row (no AI cost). */
 /** Display fields echoed to the dialog (real, unmasked — for the user's eyes). */
-function disp(e: Email) {
+function disp(e: SweepCandidate) {
   return { subject: e.subject, fromName: e.from.name, fromEmail: e.from.email };
 }
 
@@ -73,7 +73,7 @@ function noAutoArchive(items: SweepItem[]): SweepItem[] {
   );
 }
 
-function heuristicItem(e: Email): SweepItem {
+function heuristicItem(e: SweepCandidate): SweepItem {
   const imp = heuristicImportance(e);
   return {
     id: e.id,
@@ -84,23 +84,16 @@ function heuristicItem(e: Email): SweepItem {
   };
 }
 
-/** 朝の一凪が見る時間窓。これより古い受信メールは対象外（＝毎回「残す」を
- *  捌き直さなくて済む／AIコストも下がる）。古い分は受信箱の「選択」で一括処理。 */
-const SWEEP_WINDOW_MS = 36 * 3600 * 1000; // ≒「昨日〜今日」
-
 export async function POST(req: Request) {
   const { emails, locale } = (await req.json()) as {
-    emails: Email[];
+    emails: SweepCandidate[];
     locale?: string;
   };
   if (!emails?.length) return NextResponse.json({ items: [] });
 
   // 直近の新着だけを対象に（古い既読/保留メールを毎回蒸し返さない）。
-  const cutoff = Date.now() - SWEEP_WINDOW_MS;
-  const recent = emails.filter((e) => {
-    const t = +new Date(e.date);
-    return Number.isNaN(t) || t >= cutoff;
-  });
+  const now = Date.now();
+  const recent = emails.filter((e) => inSweepWindow(e, now));
   // 判断済み（前回さばいた）メールは除外 — 再判定しない＝再提示しない＆コスト減。
   const swept = await getSweptIds();
   const fresh = recent.filter((e) => !swept.has(e.id));
@@ -122,7 +115,7 @@ export async function POST(req: Request) {
     return safe.senders.has(email) || (!!domain && safe.domains.has(domain));
   };
   const items: SweepItem[] = [];
-  const undecided: Email[] = [];
+  const undecided: SweepCandidate[] = [];
 
   for (const e of fresh.slice(0, 100)) {
     if (isSafe(e.from.email)) {

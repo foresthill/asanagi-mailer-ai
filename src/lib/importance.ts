@@ -21,7 +21,9 @@ export function projectKeyFromSubject(subject?: string): string | undefined {
 }
 
 /** Generic keyword guess; cheap enough to run on every list item. */
-export function heuristicImportance(email: Email): Importance {
+export function heuristicImportance(
+  email: Pick<Email, "subject" | "from">,
+): Importance {
   const subj = email.subject;
   if (/要返信|至急|緊急|重要|締切|請求|important|urgent|deadline/i.test(subj)) return "high";
   // Promo words match the SUBJECT only — matching the raw sender address

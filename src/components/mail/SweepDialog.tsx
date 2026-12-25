@@ -15,6 +15,7 @@ import type { Email } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { avatarColor, displayName } from "./helpers";
 import { useI18n } from "@/lib/i18n";
+import { inSweepWindow, type SweepCandidate } from "@/lib/sweep-window";
 
 type SweepAction = "keep" | "archive" | "trash" | "spam";
 
@@ -76,6 +77,8 @@ export function SweepDialog({
 }) {
   const { t, locale } = useI18n();
   const [loading, setLoading] = useState(true);
+  // 開いた時点の新着だけを対象に固定する（途中で一覧が更新されても増減しない）。
+  const [targets] = useState(() => emails.filter((e) => inSweepWindow(e)));
   const [items, setItems] = useState<SweepItem[]>([]);
   // 認知負荷を下げるため、1回にN件ずつ提示（確定で処理→次のN件）。30/50切替。
   const [pageSize, setPageSize] = useState(50);
@@ -103,12 +106,13 @@ export function SweepDialog({
 
   useEffect(() => {
     let active = true;
-    // List payloads only — from/subject/snippet (no bodies).
-    const payload = emails.map((e) => ({
+    // List payloads only — from/subject/snippet/date (no bodies).
+    const payload: SweepCandidate[] = targets.map((e) => ({
       id: e.id,
       from: e.from,
       subject: e.subject,
       snippet: e.snippet,
+      date: e.date,
     }));
     // 一括ではなく小分けにして並行判定し、届いた塊から順に表示する（大きな一括
     // 呼び出しの長い待ちを避け、非同期に結果が流れ込む体感に）。各呼び出しも軽い。
@@ -216,7 +220,8 @@ export function SweepDialog({
   // 処分対象が先（ゴミ箱→アーカイブ→残す）に並ぶよう、AI推奨順で一度だけ整列。
   // 手動変更（各行のセレクタ）では並べ替えない — 押した行がその場で色だけ
   // 変わり、位置は動かない。再整列すると押した瞬間に行が別グループへ飛んで
-  // 「バーっと振り分け」がしづらいため（deps は items のみ・actions を含めない）。
+  // 「バーっと振り分け」がしづらいため（deps に actions を含めない）。
+  // 同じ処分の中は受信箱と同じ新しい順（判定は塊ごとに順不同で届くため）。
   const ordered = useMemo(() => {
     const rank: Record<SweepAction, number> = {
       spam: 0,
@@ -224,8 +229,13 @@ export function SweepDialog({
       archive: 2,
       keep: 3,
     };
-    return [...items].sort((a, b) => rank[a.action] - rank[b.action]);
-  }, [items]);
+    const time = new Map(targets.map((e) => [e.id, +new Date(e.date) || 0]));
+    return [...items].sort(
+      (a, b) =>
+        rank[a.action] - rank[b.action] ||
+        (time.get(b.id) ?? 0) - (time.get(a.id) ?? 0),
+    );
+  }, [items, targets]);
 
   // いま提示している「このページ」= 残りの先頭N件。確定でこの分だけ処理し、
   // 残りが次のページになる（ぱっぱっと捌ける）。
@@ -445,7 +455,7 @@ export function SweepDialog({
             <div className="flex flex-col items-center gap-2 py-12 text-fg-subtle">
               <Loader2 className="size-5 animate-spin text-accent" />
               <p className="text-sm">
-                {t("sweep.judging").replace("{n}", String(emails.length))}
+                {t("sweep.judging").replace("{n}", String(targets.length))}
               </p>
             </div>
           ) : error ? (
