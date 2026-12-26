@@ -462,17 +462,31 @@ export async function saveWritingNote(text: string): Promise<void> {
 // 書き手プロフィール（私について） — 役割・担当・相手との関係など「自分は誰か」。
 // 署名（名乗りの1行）や文章作成メモ（文体）とは別枠で、返信・新規作成・添削・
 // 案件抽出のプロンプトに背景知識として注入する。ユーザー自筆のみ（AIは書き換えない）。
+// 立場は会社ごとに違うので、送信に使うメールアドレスごとに持つ（アカウントIDでは
+// なくアドレスで引く＝同じ枠に別アドレスを繋ぎ直しても立場が混ざらない）。
+// `text` は v0.5.91 以前の全アドレス共通の1つ。未設定のアドレスの既定値として残す。
 // 設計: docs/14-thread-context.md。
 // ---------------------------------------------------------------------------
 const SELF_PROFILE = "self-profile.json";
+type SelfProfileFile = { text?: string; byAddress?: Record<string, string> };
+/** `address` is missing only when a Gmail account never reported it. */
+type ProfileOwner = { key: string; address?: string };
 
-export async function getSelfProfile(): Promise<string> {
-  const d = await readJson<{ text: string }>(SELF_PROFILE, { text: "" });
-  return d.text ?? "";
+const profileKey = (o: ProfileOwner) => (o.address ?? o.key).toLowerCase();
+
+export async function getSelfProfile(owner?: ProfileOwner): Promise<string> {
+  const d = await readJson<SelfProfileFile>(SELF_PROFILE, {});
+  const own = owner && d.byAddress?.[profileKey(owner)];
+  // "" is a deliberate choice (cleared), so only a missing entry falls back.
+  return own ?? d.text ?? "";
 }
 
-export async function saveSelfProfile(text: string): Promise<void> {
-  await writeJson(SELF_PROFILE, { text: text.slice(0, 2000) });
+export async function saveSelfProfile(owner: ProfileOwner, text: string): Promise<void> {
+  const d = await readJson<SelfProfileFile>(SELF_PROFILE, {});
+  await writeJson(SELF_PROFILE, {
+    ...d,
+    byAddress: { ...d.byAddress, [profileKey(owner)]: text.slice(0, 2000) },
+  });
 }
 
 // ---------------------------------------------------------------------------

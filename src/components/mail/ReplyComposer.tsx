@@ -456,6 +456,7 @@ export function ReplyComposer({
         signal: ctrl.signal,
         body: JSON.stringify({
           email: source,
+          account,
           // Conversation so far (oldest first) — drafting context.
           history: init.history,
           guidance: isForward ? t("composer.ai.forwardIntro") : undefined,
@@ -795,6 +796,7 @@ export function ReplyComposer({
         headers: { "content-type": "application/json" },
         signal: ctrl.signal,
         body: JSON.stringify({
+          account,
           email: init.source,
           history: init.history,
           draft: current,
@@ -864,6 +866,7 @@ export function ReplyComposer({
         headers: { "content-type": "application/json" },
         signal: ctrl.signal,
         body: JSON.stringify({
+          account,
           email: init.source, // optional context (absent for new/forward)
           history: init.history,
           draft: head,
