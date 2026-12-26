@@ -10,7 +10,7 @@ import {
 } from "@/lib/ai/prompts";
 import { PiiMasker, auditOutgoing } from "@/lib/ai/pii";
 import { cachedList, cachedGet, cachedThread, logAiUsage } from "@/lib/db";
-import { listAccounts } from "@/lib/email/accounts";
+import { listAccounts, listIdentities } from "@/lib/email/accounts";
 import { computeWaiting } from "@/lib/projects/waiting";
 import {
   getProjectHub,
@@ -35,6 +35,20 @@ async function withCount(hub: ProjectHub) {
     excludedCount: (await listExcludedProjects()).length,
     stalledDays: (await getProjectsSettings()).stalledDays,
   };
+}
+
+/**
+ * The user's standpoint for the accounts these threads came from. With several
+ * addresses each profile is headed by its address, so roles aren't mixed up.
+ */
+async function profilesFor(keys: Set<string | undefined>): Promise<string> {
+  const rows: { head: string; text: string }[] = [];
+  for (const a of await listIdentities()) {
+    const text = keys.has(a.key) ? (await getSelfProfile(a)).trim() : "";
+    if (text) rows.push({ head: a.address ?? a.label, text });
+  }
+  if (new Set(rows.map((r) => r.text)).size <= 1) return rows[0]?.text ?? "";
+  return rows.map((r) => `【${r.head} でのやりとり】\n${r.text}`).join("\n\n");
 }
 
 /**
@@ -194,7 +208,7 @@ export async function POST(req: Request) {
     const excluded = await listExcludedProjects();
     // 自分が誰かを先に渡す。無いと自社を「相手先」に数えたり、次アクションの
     // 主語（自分がやるのか相手待ちか）を取り違えたりする。
-    const selfProfile = await getSelfProfile();
+    const selfProfile = await profilesFor(new Set(threads.map((e) => e.account)));
     const prompt = [
       selfProfileBlock(cfg.piiMask ? masker.mask(selfProfile) : selfProfile),
       projectsContext(

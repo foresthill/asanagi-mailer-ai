@@ -15,6 +15,7 @@ import {
   getWritingNote,
   getTeamRulesSettings,
 } from "@/lib/store";
+import { getIdentity } from "@/lib/email/accounts";
 import { readTeamRules } from "@/lib/integrations/team-rules";
 import { logAiUsage } from "@/lib/db";
 import { PiiMasker, auditOutgoing } from "@/lib/ai/pii";
@@ -76,7 +77,7 @@ export async function POST(req: Request) {
     const masker = new PiiMasker();
     const nerOn = cfg.piiMask && cfg.nerMask;
     const signature = await getReplySignature(account ?? "");
-    const selfProfile = await getSelfProfile();
+    const selfProfile = await getSelfProfile(await getIdentity(account));
     const names = (toNames ?? []).map((n) => n.trim()).filter(Boolean);
 
     if (nerOn) {

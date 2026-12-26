@@ -16,10 +16,10 @@ import { prepareHistory, prepareTarget } from "@/lib/ai/thread-input";
 import {
   getReplySignature,
   getSelfProfile,
-  getEmailSettings,
   getWritingNote,
   getTeamRulesSettings,
 } from "@/lib/store";
+import { getIdentity } from "@/lib/email/accounts";
 import { readTeamRules } from "@/lib/integrations/team-rules";
 import { logAiUsage } from "@/lib/db";
 import { PiiMasker, auditOutgoing } from "@/lib/ai/pii";
@@ -55,7 +55,7 @@ function ndjsonOnce(obj: DraftSnapshot): Response {
 }
 
 export async function POST(req: Request) {
-  const { email: rawEmail, guidance, history: rawHistory } = (await req.json()) as DraftRequest;
+  const { email: rawEmail, account, guidance, history: rawHistory } = (await req.json()) as DraftRequest;
   // 引用を落としてから長さを配分する（docs/14 段階0）。マスクより前に行う。
   const history = prepareHistory(rawHistory, rawEmail.id);
   const email = prepareTarget(rawEmail, history.length > 0);
@@ -82,15 +82,16 @@ export async function POST(req: Request) {
     const nerOn = cfg.piiMask && cfg.nerMask;
     // 返信の視点（誰が誰に返信するか）を固定する。返信対象が自分の過去メール
     // でも「自分に返信」しないようにし、名乗りはアカウント本人＋任意の署名。
-    const signature = await getReplySignature(email.account);
-    const selfProfile = await getSelfProfile();
-    const settings = await getEmailSettings();
-    const selfAddr = (
-      email.account === "gmail" ? settings.gmail?.address : settings.imap?.user
-    )?.toLowerCase();
-    const isOwn = !!selfAddr && email.from.email.toLowerCase() === selfAddr;
+    // 名乗りと立場は「送信に使うアカウント」のもの。元メールが自分のものかは、
+    // そのメールが届いたアカウントのアドレスで判定する。
+    const sender = await getIdentity(account ?? email.account);
+    const mailbox = await getIdentity(email.account);
+    const signature = await getReplySignature(account ?? email.account);
+    const selfProfile = await getSelfProfile(sender);
+    const ownAddrs = new Set([...(mailbox?.own ?? []), ...(sender?.own ?? [])]);
+    const isOwn = !!mailbox?.own.includes(email.from.email.toLowerCase());
     // 自分の過去メールなら差出人名＝自分の名。そうでなければアカウントの表示名。
-    const selfName = (isOwn ? email.from.name : settings.imap?.fromName) || undefined;
+    const selfName = (isOwn ? email.from.name : sender?.name) || undefined;
     // 自分の送信メールに対する操作は「返信」ではなく「フォローアップ」。相手が
     // まだ返していないメールに"返信"させると、AIが相手の受領返事を代筆して
     // 相手になりすます（＝送信事故）。isOwn なら追加連絡として組み立てる。
@@ -120,7 +121,6 @@ export async function POST(req: Request) {
 
     // 登場人物の「同報」= 宛先/Cc から自分と主たる相手を除いた面々。複数名スレッドで
     // 「誰が誰か」を取り違えないよう、役割表としてプロンプトに渡す（名前はマスク済み）。
-    const selfLc = selfAddr;
     const mainLc = (
       mode === "followup" ? email.to?.[0]?.email : email.from.email
     )?.toLowerCase();
@@ -128,7 +128,7 @@ export async function POST(req: Request) {
     const pOthers = [...(email.to ?? []), ...(email.cc ?? [])]
       .filter((a) => {
         const e = a.email?.toLowerCase();
-        if (!e || e === selfLc || e === mainLc || seenAddr.has(e)) return false;
+        if (!e || ownAddrs.has(e) || e === mainLc || seenAddr.has(e)) return false;
         seenAddr.add(e);
         return true;
       })

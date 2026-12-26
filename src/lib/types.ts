@@ -102,6 +102,8 @@ export interface Email {
 
 export interface DraftRequest {
   email: Email;
+  /** Sending account when it differs from the mail's own. */
+  account?: string;
   /** Optional free-form guidance the user gives up front. */
   guidance?: string;
   /** Conversation so far (oldest first) — context for the draft. */

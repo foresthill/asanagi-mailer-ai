@@ -88,6 +88,49 @@ export async function listAccounts(): Promise<AccountInfo[]> {
   return infos;
 }
 
+/** Who the user is on one account: the address mail goes out from, and its name. */
+export interface AccountIdentity {
+  key: string;
+  label: string;
+  /** Sending address, as shown to the user. */
+  address?: string;
+  /** Every address of this account, lowercased — "did I send this mail?". */
+  own: string[];
+  /** Sender display name (IMAP only; Gmail does not store one). */
+  name?: string;
+}
+
+/**
+ * Identities of ALL configured accounts. Unlike `listAccounts`, not narrowed by
+ * the mailbox filter: settings and "is this me?" must not depend on the view.
+ */
+export async function listIdentities(): Promise<AccountIdentity[]> {
+  const accounts = await deriveAccounts(await getEmailSettings());
+  if (accounts.length === 0) return [{ ...MOCK_ACCOUNT, own: [MOCK_ACCOUNT.address!] }];
+  return accounts.map((a) => {
+    const known = [
+      a.imap?.smtpFrom,
+      a.address,
+      a.type === "gmail" ? a.gmail?.address : a.imap?.user,
+    ]
+      .map((x) => x?.trim())
+      .filter((x): x is string => !!x);
+    return {
+      key: a.id,
+      label: a.label,
+      address: known[0],
+      own: [...new Set(known.map((x) => x.toLowerCase()))],
+      name: a.imap?.fromName?.trim() || undefined,
+    };
+  });
+}
+
+/** Identity for an account key; with a single account, that one is assumed. */
+export async function getIdentity(key?: string): Promise<AccountIdentity | undefined> {
+  const all = await listIdentities();
+  return all.find((a) => a.key === key) ?? (all.length === 1 ? all[0] : undefined);
+}
+
 /** Provider instance for a specific account key (= MailAccount.id). */
 export async function getProviderFor(key: string): Promise<EmailProvider> {
   const s = await getEmailSettings();

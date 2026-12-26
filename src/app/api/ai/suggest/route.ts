@@ -12,6 +12,7 @@ import {
 } from "@/lib/ai/prompts";
 import { prepareHistory, prepareTarget } from "@/lib/ai/thread-input";
 import { getSelfProfile, getWritingNote, getTeamRulesSettings } from "@/lib/store";
+import { getIdentity } from "@/lib/email/accounts";
 import { readTeamRules } from "@/lib/integrations/team-rules";
 import { logAiUsage } from "@/lib/db";
 import { PiiMasker, auditOutgoing } from "@/lib/ai/pii";
@@ -20,6 +21,8 @@ import type { Email } from "@/lib/types";
 export const maxDuration = 30;
 
 interface Body {
+  /** Sending account — decides whose standpoint (私について) applies. */
+  account?: string;
   /** Original email for context — absent for new mail / forwards. */
   email?: Email;
   /** Conversation so far (oldest first), same as the reply route. */
@@ -37,6 +40,7 @@ interface Body {
 
 export async function POST(req: Request) {
   const {
+    account,
     email: rawEmail,
     history: rawHistory,
     draft,
@@ -73,7 +77,7 @@ export async function POST(req: Request) {
     // 構造化PIIをローカルでトークン化（下書き・元メール・選択範囲すべて
     // 同じトークン表を共有）。出力は端末側で原文に復元する。
     const masker = new PiiMasker();
-    const selfProfile = await getSelfProfile();
+    const selfProfile = await getSelfProfile(await getIdentity(account ?? email?.account));
     if (cfg.piiMask && cfg.nerMask) {
       await masker.learnEntities([
         draft,
